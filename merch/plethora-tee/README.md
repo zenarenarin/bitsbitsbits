@@ -1,6 +1,8 @@
 # Plethora T-shirt back graphic
 
 **Final:** Warrior 01 and Warrior 02 colour identities from study A (Relic) on the scenery system from study C (art print). Files are in `final/`.
+
+**Separation rule:** Peacock Teal is reserved for Warrior 02 and never appears in the scenery. His shadows are plum, never petrol, and the stage under him is petrol. The scenery's shaded sides are petrol or bare garment, so the architecture recedes behind both warriors. Both warriors carry a slightly wider knockout contour where they overlap scenery.
 Earlier work: `colour-studies/` holds the three direction studies and the colour map. `archive/v1-arcade-relic/` holds the first 6-ink pass.
 
 ## Final deliverables (`final/`)

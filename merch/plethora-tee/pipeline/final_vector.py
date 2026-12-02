@@ -2,7 +2,7 @@ import numpy as np, subprocess, re, os, pickle
 from scipy import ndimage as ndi
 from PIL import Image
 from final_inks import INKS
-INK=np.load('INKMAP.npy'); LINES=np.load('LINES.npy'); KEY=np.load('KEY.npy'); G=np.load('G.npy'); H,W=INK.shape
+INK=np.load('INKMAP.npy'); LINES=np.load('LINES.npy'); KEY=np.load('KEY.npy'); G=np.load('G2.npy'); H,W=INK.shape
 code=list(INKS); hexs={k:INKS[k][1] for k in code}
 def lum(h): r,g,b=[int(h[i:i+2],16)/255 for i in (1,3,5)]; return 0.2126*r+0.7152*g+0.0722*b
 order=sorted(range(1,len(code)+1),key=lambda i:-lum(hexs[code[i-1]]))   # light -> dark print order

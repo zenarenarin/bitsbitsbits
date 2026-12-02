@@ -54,7 +54,7 @@ G[sel&(G!=1)&(G!=2)]=7
 # ---- primary contour: thicken warrior silhouettes where they meet coloured environment
 for g in (1,2):
     wf=(G==g)&(C!=0)&~LINE
-    band=ndi.binary_dilation(wf,iterations=5)&~(G==g)&(C!=0)&~sel
+    band=ndi.binary_dilation(wf,iterations=9)&~(G==g)&(C!=0)&~sel
     LINE|=band; G[band]=g
 # ---- speck cleanup on fills (sub-print-size islands)
 vis=np.where(LINE,6,C)

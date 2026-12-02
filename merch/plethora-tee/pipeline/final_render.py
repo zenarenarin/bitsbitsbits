@@ -8,6 +8,12 @@ R=json.load(open('roles.json'))
 STAGE_IDS=[637]                      # floor under Warrior 02 -> warm stone (separates the cool warrior)
 R['stage']=max(R.values())+1
 for r in STAGE_IDS: P[full==r]=R['stage']
+# Warrior 02 hat horn: its outline touches the leaderboard base, so its fill shares a region; split it at the neck
+import cv2
+cfgz=json.load(open('zones.json')); G=np.load('G.npy')
+hm=np.zeros(P.shape,np.uint8); cv2.fillPoly(hm,[np.array(cfgz['w2_horn'],np.int32)*4],1)
+horn=(hm>0)&(full==227)
+P[horn]=R['w2_cloak']; G[horn]=2; np.save('G2.npy',G)
 code=list(INKS); idx={k:i+1 for i,k in enumerate(code)}   # 0 = garment
 base=np.zeros(max(R.values())+1,np.uint8); sh=np.zeros_like(base)
 for nm,i in R.items():

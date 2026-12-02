@@ -118,5 +118,6 @@ K[KEY]=1                                     # structural keyline
 K[KEY&(VIS==5)]=2                            # drips
 K[KEY&must]=3                                # burst / chevrons / keyhole
 K[KEY&((G==1)|(G==2))]=4                     # warrior strand tips
+K[KEY&pm([cfg['w2']['poly']])&(K==1)]=4      # strand tips inside the W2 hull
 np.save('P.npy',P); np.save('shadow.npy',shadow); np.save('K.npy',K)
 print('roles',len(R)); print(sorted(R,key=R.get))
