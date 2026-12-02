@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="980" viewBox="0 0 1200 980"><rect width="1200" height="980" fill="#F7F3EA"/>
+<text x="60" y="80" font-family="Helvetica,Arial" font-size="40" font-weight="700" fill="#171817">PLETHORA — ARCADE RELIC</text>
+<text x="60" y="118" font-family="Helvetica,Arial" font-size="20" fill="#555">6 spot inks · garment: black · coverage = share of printed area</text>
+<rect x="60" y="160" width="200" height="110" rx="6" fill="#092E2B" stroke="#171817" stroke-width="2"/>
+<text x="290" y="198" font-family="Helvetica,Arial" font-size="28" font-weight="700" fill="#171817">01  Deep Petrol</text>
+<text x="290" y="230" font-family="Menlo,monospace" font-size="22" fill="#171817">HEX #092E2B   RGB 9 46 43   coverage 8.2%</text>
+<text x="290" y="258" font-family="Helvetica,Arial" font-size="19" fill="#555">Main environmental surfaces, shaded side faces</text>
+<rect x="60" y="290" width="200" height="110" rx="6" fill="#F2DFC0" stroke="#171817" stroke-width="2"/>
+<text x="290" y="328" font-family="Helvetica,Arial" font-size="28" font-weight="700" fill="#171817">02  Aged Ivory</text>
+<text x="290" y="360" font-family="Menlo,monospace" font-size="22" fill="#171817">HEX #F2DFC0   RGB 242 223 192   coverage 39.4%</text>
+<text x="290" y="388" font-family="Helvetica,Arial" font-size="19" fill="#555">Warriors, top-facing planes, highlights</text>
+<rect x="60" y="420" width="200" height="110" rx="6" fill="#E65332" stroke="#171817" stroke-width="2"/>
+<text x="290" y="458" font-family="Helvetica,Arial" font-size="28" font-weight="700" fill="#171817">03  Vermilion</text>
+<text x="290" y="490" font-family="Menlo,monospace" font-size="22" fill="#171817">HEX #E65332   RGB 230 83 50   coverage 7.9%</text>
+<text x="290" y="518" font-family="Helvetica,Arial" font-size="19" fill="#555">Ribbons, movement, selected platforms</text>
+<rect x="60" y="550" width="200" height="110" rx="6" fill="#397D68" stroke="#171817" stroke-width="2"/>
+<text x="290" y="588" font-family="Helvetica,Arial" font-size="28" font-weight="700" fill="#171817">04  Jade Green</text>
+<text x="290" y="620" font-family="Menlo,monospace" font-size="22" fill="#171817">HEX #397D68   RGB 57 125 104   coverage 6.2%</text>
+<text x="290" y="648" font-family="Helvetica,Arial" font-size="19" fill="#555">Secondary architecture, costume details</text>
+<rect x="60" y="680" width="200" height="110" rx="6" fill="#D9A83E" stroke="#171817" stroke-width="2"/>
+<text x="290" y="718" font-family="Helvetica,Arial" font-size="28" font-weight="700" fill="#171817">05  Antique Mustard</text>
+<text x="290" y="750" font-family="Menlo,monospace" font-size="22" fill="#171817">HEX #D9A83E   RGB 217 168 62   coverage 5.3%</text>
+<text x="290" y="778" font-family="Helvetica,Arial" font-size="19" fill="#555">Coins, impact burst, game details, drips</text>
+<rect x="60" y="810" width="200" height="110" rx="6" fill="#171817" stroke="#171817" stroke-width="2"/>
+<text x="290" y="848" font-family="Helvetica,Arial" font-size="28" font-weight="700" fill="#171817">06  Ink Black</text>
+<text x="290" y="880" font-family="Menlo,monospace" font-size="22" fill="#171817">HEX #171817   RGB 23 24 23   coverage 32.9%</text>
+<text x="290" y="908" font-family="Helvetica,Arial" font-size="19" fill="#555">Contours, solid screens, separation</text>
+</svg>
