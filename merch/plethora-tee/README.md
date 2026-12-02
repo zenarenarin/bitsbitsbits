@@ -1,28 +1,33 @@
-# Plethora T-shirt back graphic: Arcade Relic
+# Plethora T-shirt back graphic
 
-Vector production of the approved final line drawing (`source/final-line-drawing.webp`).
-The colour reference was used only for colour direction. All geometry comes from the line drawing.
+**Final:** Warrior 01 and Warrior 02 colour identities from study A (Relic) on the scenery system from study C (art print). Files are in `final/`.
+Earlier work: `colour-studies/` holds the three direction studies and the colour map. `archive/v1-arcade-relic/` holds the first 6-ink pass.
 
-## Deliverables (`deliverables/`)
+## Final deliverables (`final/`)
 | File | What it is |
 |---|---|
-| `plethora-tee_master.svg` | Editable layered master. Transparent, 12 × 17.99 in |
+| `plethora-tee_master.svg` | Editable layered master. 12 × 17.99 in. Includes a hidden white-underbase layer |
 | `plethora-tee_master_AI-compatible.pdf` | Vector PDF. Opens in Illustrator |
-| `plethora-tee_transparent_4096.png` | High-res transparent preview |
-| `plethora-tee_print-on-black.svg` / `_4096.png` | Artwork on black garment (the garment layer is locked and marked DO NOT PRINT) |
-| `plethora-tee_linework.svg` / `_2048.png` | Vector linework only, no colour |
-| `plethora-tee_separations-sheet.png` + `../separations/` | One film-positive SVG/PNG per ink |
-| `plethora-tee_swatches.svg` / `.png` | Ink swatches with HEX, RGB and coverage |
+| `plethora-tee_transparent_4096.png` | High-res preview. Outlines drawn dark for viewing |
+| `plethora-tee_print-on-black.svg` / `_4096.png` | Artwork on the black garment |
+| `plethora-tee_linework.svg` / `_2048.png` | Vector linework only |
+| `separations/` + `plethora-tee_separations-sheet.png` | Film positives: white underbase + 9 inks, numbered in print order |
+| `plethora-tee_swatches.png` | Inks with HEX, RGB, coverage and usage |
 
-## Inks (6, outline included)
-Deep Petrol #092E2B · Aged Ivory #F2DFC0 · Vermilion #E65332 · Jade Green #397D68 · Antique Mustard #D9A83E · Ink Black #171817.
-Unfilled areas are the garment.
+## Print spec
+- 9 spot inks, printed light to dark: Aged Parchment #E8D9BD, Warm Stone #C2AD88, Antique Brass #B38B4D, Dusty Blue #6C838A, Oxidised Vermilion #B5452F, Peacock Teal #2E6664, Smoked Plum #523F4B, Deep Rust #74332A, Midnight Petrol #173A3F.
+- White underbase, choked 0.5 source px.
+- **Outlines are a garment knockout.** No black ink is printed; the shirt forms the linework.
+- Trapping: each ink spreads 0.5 source px under any darker adjacent ink. Nothing spreads into the outlines.
 
-## Layer structure (master SVG)
-`08 Colour fills` sits under `09 Outlines`. Each contains the same sublayers:
-01 Warrior 01 (locked) · 02 Warrior 02 (locked) · 03 Primary architecture · 04 Secondary gaming elements · 05 Chess · 06 Leaderboard and screens · 07 Decorative details.
-Each sublayer holds one compound Bézier path per ink. Fills stop under the centre of each outline, which gives a built-in trap.
+## Layers (master SVG)
+- `08 Ink fills` sits under `09 Outlines`. Each has sublayers 01 Warrior 01 (locked), 02 Warrior 02 (locked), 03 Architecture, 04 Gaming elements, 05 Chess, 06 Leaderboard/screens and 07 Decorative.
+- Each sublayer holds one compound path per ink.
+- `10 White underbase` is hidden.
 
-## Pipeline (`pipeline/`, run in order next to the two source images)
-`step1.py` → `align.py` → `features.py` → `colourise.py` → `build_colour.py` → `trace.py` → `assemble.py`.
-Needs potrace and rsvg-convert. Art-direction overrides (warrior hulls, zones, forced colours) live in `zones.json`.
+## Pipeline (`pipeline/`)
+v1: `step1 → align → features → colourise → build_colour → trace → assemble`.
+Final: `colourise → build_colour → roles → final_render → final_vector → final_assemble`.
+- `roles.py` assigns a material role to every region.
+- `final_inks.py` maps each role to a base ink and a form-shadow ink. Retune colours there.
+- `zones.json` holds the art-direction overrides.

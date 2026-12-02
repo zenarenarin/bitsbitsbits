@@ -30,6 +30,18 @@ for g,key in [(1,'w1'),(2,'w2')]:
 for g,key in [(1,'w1'),(2,'w2')]:
     for s in seed_ids(cfg[key].get('remove',[])): grp[s]=0
 grp[0]=0
+# enclosure rule: an environment region almost entirely bordered by one warrior belongs to that warrior
+_full=np.load('full.npy')
+a=np.concatenate([_full[:,:-1].ravel(),_full[:-1,:].ravel()]); b=np.concatenate([_full[:,1:].ravel(),_full[1:,:].ravel()])
+d=a!=b; a,b=a[d],b[d]
+pairs=np.concatenate([np.stack([a,b],1),np.stack([b,a],1)])
+for _ in range(2):
+    gb=grp[pairs[:,1]]
+    tot=np.bincount(pairs[:,0],minlength=n+1).astype(float)
+    for g in (1,2):
+        cnt=np.bincount(pairs[:,0],weights=(gb==g),minlength=n+1)
+        sel=(grp==0)&~border&(cnt>0.85*np.maximum(tot,1))&(area<120000)
+        grp[sel]=g
 names={'shirt':0,'petrol':1,'ivory':2,'vermilion':3,'jade':4,'mustard':5}
 # --- colours: 0 shirt,1 petrol,2 ivory,3 vermilion,4 jade,5 mustard
 D,I,T,R,M=range(5)
