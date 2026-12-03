@@ -1,14 +1,14 @@
 """Variant: warriors keep their colours, all scenery is re-inked in a neutral grey ramp.
 
-Run from merch/plethora-tee:  python3 pipeline/mono_scenery.py
+Run from merch/plethora-tee:  python3 pipeline/mono_scenery.py [master.svg] [outdir]
 Reads final/plethora-tee_master.svg, writes final-mono-scenery/.
 Geometry, trapping and knockouts are untouched; only scenery fills/keylines are recoloured.
 """
-import re, os, subprocess, numpy as np
+import re, os, sys, subprocess, numpy as np
 from skimage.color import lab2rgb
 
-SRC = 'final/plethora-tee_master.svg'
-OUT = 'final-mono-scenery'
+SRC = sys.argv[1] if len(sys.argv) > 1 else 'final/plethora-tee_master.svg'
+OUT = sys.argv[2] if len(sys.argv) > 2 else 'final-mono-scenery'
 ENV = ['architecture', 'gaming', 'chess', 'screens', 'decorative']
 
 # Neutral grey ramp (CIE L*). Capped below Aged Parchment (L 87) so the warriors stay the brightest, warmest thing on the shirt.

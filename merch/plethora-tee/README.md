@@ -27,6 +27,7 @@ The warriors keep their colour, and all the scenery is re-inked in five neutral 
 - Grey ramp (CIE L*): Pale Ash #AEAEAE (71), Ash Grey #8B8B8B (58), Pewter #6D6D6D (46), Slate Grey #525252 (35), Charcoal #3B3B3B (25). It is capped below Aged Parchment, so the warriors stay the brightest thing on the shirt.
 - Mapping: P→Pale Ash, S→Ash Grey, B/Y/R→Pewter, M→Slate Grey, U/D→Charcoal. Each isometric face triple keeps three distinct values.
 - 14 inks + underbase (see `plethora-tee_mono-scenery_swatches.png` and `separations/`). For a lower screen count, print this one DTG.
+- Warriors scaled to 106% (`pipeline/scale_warriors.py`, then `final_vector.py` / `final_assemble.py` / `mono_scenery.py`). Warrior 01 is anchored left of its torso so its ribbons stay on the canvas. Warrior 02 is anchored on the floor between its feet so it stays planted, and its front sandal (which had been grouped with the floor) is re-attached. The scenery is re-cut around the larger silhouettes. Vacated areas extend only large scenery surfaces; small islands become shirt black. The colour master in `final/` is still at 100%.
 - Mockups: `mockups/plethora-tee_mono-scenery_back-mockup_14in.png` and `mockups/plethora-tee_colour-vs-mono-scenery_14in.png`.
 
 ## Layers (master SVG)
