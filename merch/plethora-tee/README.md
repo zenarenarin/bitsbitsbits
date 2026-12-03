@@ -17,10 +17,17 @@ Earlier work: `colour-studies/` holds the three direction studies and the colour
 | `plethora-tee_swatches.png` | Inks with HEX, RGB, coverage and usage |
 
 ## Print spec
-- 9 spot inks, printed light to dark: Aged Parchment #E8D9BD, Warm Stone #C2AD88, Antique Brass #B38B4D, Dusty Blue #6C838A, Oxidised Vermilion #B5452F, Peacock Teal #2E6664, Smoked Plum #523F4B, Deep Rust #74332A, Midnight Petrol #173A3F.
+- 9 spot inks, printed light to dark: Aged Parchment #E8D9BD, Warm Stone #C2AD88, Antique Brass #B38B4D, Dusty Blue #6C838A, Oxidised Vermilion #B5452F, Peacock Teal #24847C, Smoked Plum #523F4B, Deep Rust #74332A, Midnight Petrol #173A3F.
 - White underbase, choked 0.5 source px.
 - **Outlines are a garment knockout.** No black ink is printed; the shirt forms the linework.
 - Trapping: each ink spreads 0.5 source px under any darker adjacent ink. Nothing spreads into the outlines.
+
+## Variant: mono scenery (`final-mono-scenery/`)
+The warriors keep their colour, and all the scenery is re-inked in five neutral greys. The geometry, traps and knockouts are the same as the colour master. Only the fills and keylines in sublayers 03–07 are recoloured. Built by `pipeline/mono_scenery.py`.
+- Grey ramp (CIE L*): Pale Ash #AEAEAE (71), Ash Grey #8B8B8B (58), Pewter #6D6D6D (46), Slate Grey #525252 (35), Charcoal #3B3B3B (25). It is capped below Aged Parchment, so the warriors stay the brightest thing on the shirt.
+- Mapping: P→Pale Ash, S→Ash Grey, B/Y/R→Pewter, M→Slate Grey, U/D→Charcoal. Each isometric face triple keeps three distinct values.
+- 14 inks + underbase (see `plethora-tee_mono-scenery_swatches.png` and `separations/`). For a lower screen count, print this one DTG.
+- Mockups: `mockups/plethora-tee_mono-scenery_back-mockup_14in.png` and `mockups/plethora-tee_colour-vs-mono-scenery_14in.png`.
 
 ## Layers (master SVG)
 - `08 Ink fills` sits under `09 Outlines`. Each has sublayers 01 Warrior 01 (locked), 02 Warrior 02 (locked), 03 Architecture, 04 Gaming elements, 05 Chess, 06 Leaderboard/screens and 07 Decorative.

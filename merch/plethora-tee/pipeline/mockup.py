@@ -59,6 +59,9 @@ INK=np.load('INKMAP.npy'); pal=np.array([[0,0,0]]+[[int(h[i:i+2],16) for i in (1
 PW_IN=float(sys.argv[2]) if len(sys.argv)>2 else 12.0; TOP_IN=float(sys.argv[3]) if len(sys.argv)>3 else 3.5
 pw=int(PW_IN*PPI); ph=int(round(pw*INK.shape[0]/INK.shape[1])); top=neck_y+35+int(TOP_IN*PPI)-20
 rgb=pal[INK]; a=(INK>0).astype(np.float32)
+if len(sys.argv)>4:   # optional: transparent print PNG (outlines knocked out) instead of the colour map
+    im=np.array(Image.open(sys.argv[4]).convert('RGBA').resize((INK.shape[1],INK.shape[0]),Image.LANCZOS)).astype(np.float32)
+    rgb=im[...,:3]; a=im[...,3]/255.0
 rgbp=cv2.resize(rgb*a[...,None],(pw,ph),interpolation=cv2.INTER_AREA); ap=cv2.resize(a,(pw,ph),interpolation=cv2.INTER_AREA)
 art=np.zeros((CH,CW,3),np.float32); al=np.zeros((CH,CW),np.float32)
 x0=cx-pw//2; art[top:top+ph,x0:x0+pw]=rgbp; al[top:top+ph,x0:x0+pw]=ap
