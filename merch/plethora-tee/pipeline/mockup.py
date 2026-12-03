@@ -56,7 +56,8 @@ shirt=base[None,None,:]*(shade[...,None]*(1+0.06*knit[...,None]))
 shirt+=np.clip(shade-1.0,0,None)[...,None]*5                          # sheen on fold crests
 # ---------- print: 12 in wide, 3.5 in below collar, knockout outlines, follows folds
 INK=np.load('INKMAP.npy'); pal=np.array([[0,0,0]]+[[int(h[i:i+2],16) for i in (1,3,5)] for _,h in INKS.values()],np.float32)
-pw=12*PPI; ph=int(round(pw*INK.shape[0]/INK.shape[1])); top=neck_y+35+int(3.5*PPI)-20
+PW_IN=float(sys.argv[2]) if len(sys.argv)>2 else 12.0; TOP_IN=float(sys.argv[3]) if len(sys.argv)>3 else 3.5
+pw=int(PW_IN*PPI); ph=int(round(pw*INK.shape[0]/INK.shape[1])); top=neck_y+35+int(TOP_IN*PPI)-20
 rgb=pal[INK]; a=(INK>0).astype(np.float32)
 rgbp=cv2.resize(rgb*a[...,None],(pw,ph),interpolation=cv2.INTER_AREA); ap=cv2.resize(a,(pw,ph),interpolation=cv2.INTER_AREA)
 art=np.zeros((CH,CW,3),np.float32); al=np.zeros((CH,CW),np.float32)
@@ -101,5 +102,5 @@ bg*=(1-0.38*shm)[...,None]
 final=bg*(1-mask[...,None])+out*mask[...,None]
 Image.fromarray(np.clip(final,0,255).astype(np.uint8)).save(sys.argv[1] if len(sys.argv)>1 else 'mock/tee_back.png')
 # detail crop at print scale
-Image.fromarray(np.clip(final,0,255).astype(np.uint8)).crop((cx-420,top+260,cx+420,top+960)).save('mock/tee_back_detail.png')
+Image.fromarray(np.clip(final,0,255).astype(np.uint8)).crop((cx-420,top+260,cx+420,top+960)).save(sys.argv[1].replace('.png','_detail.png'))
 print('print box',x0,top,pw,ph)
