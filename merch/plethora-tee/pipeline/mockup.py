@@ -51,9 +51,9 @@ shade*=1.10-0.22*((xx/CW)*0.6+(yy/CH)*0.4)   # soft key light from upper left
 # knit texture
 knit=(np.sin(xx*2.1)*0.5+np.sin(yy*1.3+np.sin(xx*0.7))*0.5)*0.5+rng.standard_normal((CH,CW))*0.6
 knit=cv2.GaussianBlur(knit.astype(np.float32),(0,0),0.7); knit/=knit.std()
-base=np.array([27,27,29],np.float32)
+base=np.array([11,11,12],np.float32)
 shirt=base[None,None,:]*(shade[...,None]*(1+0.06*knit[...,None]))
-shirt+=np.clip(shade-1.0,0,None)[...,None]*9                          # sheen on fold crests
+shirt+=np.clip(shade-1.0,0,None)[...,None]*5                          # sheen on fold crests
 # ---------- print: 12 in wide, 3.5 in below collar, knockout outlines, follows folds
 INK=np.load('INKMAP.npy'); pal=np.array([[0,0,0]]+[[int(h[i:i+2],16) for i in (1,3,5)] for _,h in INKS.values()],np.float32)
 pw=12*PPI; ph=int(round(pw*INK.shape[0]/INK.shape[1])); top=neck_y+35+int(3.5*PPI)-20
@@ -86,12 +86,12 @@ hem=list(bez(np.array([cx-760,2560]),np.array([cx,2590]),np.array([cx+760,2560])
 for i in range(0,len(hem)-1,2): D.line([(hem[i][0]*S,hem[i][1]*S),(hem[i+1][0]*S,hem[i+1][1]*S)],fill=110,width=2*S)
 det=np.array(dd.resize((CW,CH),Image.LANCZOS)).astype(np.float32)/255
 det_sh=np.roll(det,3,0)
-out=out*(1-0.45*det[...,None])+np.array([46,46,48])*np.clip(det_sh-det,0,1)[...,None]*0.9
+out=out*(1-0.45*det[...,None])+np.array([30,30,32])*np.clip(det_sh-det,0,1)[...,None]*0.9
 # collar band slightly different shade (rib knit)
 rb=Image.new('L',(CW*S,CH*S),0); D2=ImageDraw.Draw(rb); D2.line([((x)*S,(y+12)*S) for x,y in rib],fill=255,width=26*S)
 rb=np.array(rb.resize((CW,CH),Image.LANCZOS)).astype(np.float32)/255
 rid=(0.5+0.5*np.sin(xx*1.6))*rb
-out=out*(1-0.10*rb[...,None])+ (rid*7)[...,None]
+out=out*(1-0.10*rb[...,None])+ (rid*4)[...,None]
 # ---------- background + contact shadow
 bgc=np.array([214,210,203],np.float32)
 vig=1-0.18*(((xx-cx)/CW)**2+((yy-CH*0.5)/CH)**2)*2
