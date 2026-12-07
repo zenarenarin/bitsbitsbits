@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "runtime": "plethora-bit@2",
+  "entry": "main.js",
+  "title": "KERN THIS",
+  "description": "The City That Lost Its Spacing. A pixel-art typography game: slide the letters of cinema marquees, hotel signs, departure boards and neon back into optical rhythm, and watch the Old Cinema District light up again, one word at a time.",
+  "tags": ["puzzle", "typography", "pixel-art", "design"],
+  "permissions": ["audio", "haptics", "storage"],
+  "dependencies": [],
+  "display": "fullscreen",
+  "onboarding": { "kind": "immersive", "version": 1 },
+  "game": { "progress": { "main": { "label": "Chapter I", "stateSchemaVersion": 1, "ttlDays": 60 } } },
+  "memory": {
+    "records": {
+      "score": {
+        "label": "Restoration Score",
+        "valueType": "number",
+        "order": "desc",
+        "format": "integer",
+        "periods": ["daily", "weekly", "all_time"],
+        "scopes": ["following", "global"],
+        "dedupe": "best_per_user"
+      }
+    }
+  }
+}
