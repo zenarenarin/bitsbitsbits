@@ -305,8 +305,9 @@ window.plethoraBit = {
     // 03 · Fonts
     // ------------------------------------------------------------------
     const withTimeout = (p, ms) => new Promise((res, rej) => {
-      const t = setTimeout(() => rej(new Error('font timeout')), ms);
-      Promise.resolve(p).then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
+      let done = false;
+      ctx.timeout(() => { if (!done) { done = true; rej(new Error('font timeout')); } }, ms);
+      Promise.resolve(p).then(v => { if (!done) { done = true; res(v); } }, e => { if (!done) { done = true; rej(e); } });
     });
     const FONT_LOADS = [
       ['KT Grotesk', 'space-grotesk', { weight: '300 700', style: 'normal' }],
@@ -1230,17 +1231,22 @@ window.plethoraBit = {
     const endTd = e => { if (td && e.pointerId === td.id) { td = null; dragging = false; } };
     ctx.listen(A.track, 'pointerup', endTd);
     ctx.listen(A.track, 'pointercancel', endTd);
-    // − / + with hold-to-repeat
+    // − / + with hold-to-repeat (driven by the game loop)
+    let nudgeHold = null;
+    function tickNudge(dt) {
+      if (!nudgeHold) return;
+      if (!sel || !inputOpen()) { nudgeHold = null; return; }
+      nudgeHold.wait -= dt;
+      while (nudgeHold && nudgeHold.wait <= 0) { nudgeHold.wait += 70; setK(sel.line.cur[sel.i] + nudgeHold.d, true); }
+    }
     A.nudges.forEach(b => {
-      let rep = null, hold = null;
-      const stop = () => { if (rep) clearInterval(rep); if (hold) clearTimeout(hold); rep = hold = null; };
-      ctx.onDestroy(stop);
+      const stop = () => { if (nudgeHold && nudgeHold.b === b) nudgeHold = null; };
       ctx.listen(b, 'pointerdown', e => {
         if (!sel || !inputOpen()) return;
         e.preventDefault();
         const d = +b.dataset.d * 0.005;
         setK(sel.line.cur[sel.i] + d, true);
-        hold = setTimeout(() => { rep = setInterval(() => { if (!sel || !inputOpen()) return stop(); setK(sel.line.cur[sel.i] + d, true); }, 70); }, 380);
+        nudgeHold = { b, d, wait: 380 };
       });
       ctx.listen(b, 'pointerup', stop); ctx.listen(b, 'pointercancel', stop); ctx.listen(b, 'pointerleave', stop);
     });
@@ -1558,6 +1564,7 @@ window.plethoraBit = {
         F.timerBar.style.transform = 'scaleX(' + (timeLeft / round.timer).toFixed(4) + ')';
         if (timeLeft <= 0) check(true);
       }
+      tickNudge(dt);
       renderLines(dt);
       if (abLabels.length) positionAbLabels();
     }

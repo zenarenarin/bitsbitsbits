@@ -29,7 +29,7 @@ const ctx = {
   createRoot(o) { const d = document.createElement('div'); d.className = (o && o.className) || ''; d.style.cssText = 'position:absolute;inset:0'; host.appendChild(d); return d; },
   listen(t, ev, fn, o) { t.addEventListener(ev, fn, o); cleanups.push(() => t.removeEventListener(ev, fn, o)); },
   onResize(cb, o) { const f = () => cb({ width: ctx.width, height: ctx.height }); window.addEventListener('resize', f); if (o && o.immediate) f(); },
-  timeout(fn, ms) { return setTimeout(fn, ms); },
+  timeout(fn, ms) { return setTimeout(fn, ms); }, interval(fn, ms) { return setInterval(fn, ms); },
   onDestroy(fn) { cleanups.push(fn); },
   onFrame(cb) { let last = performance.now(); const loop = t => { cb(t - last, t); last = t; requestAnimationFrame(loop); }; requestAnimationFrame(loop); },
   markVisualReady(r) { window.__visualReady = r; },
