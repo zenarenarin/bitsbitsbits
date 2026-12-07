@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "runtime": "plethora-bit@2",
+  "entry": "main.js",
+  "title": "KERN THIS",
+  "description": "Some spaces just feel wrong. A typographic playground about optical kerning: spot the gap that looks off, drag it until the word sits right, and train your eye across words, typefaces and full specimen compositions.",
+  "tags": [
+    "puzzle",
+    "typography",
+    "design",
+    "observation"
+  ],
+  "permissions": [
+    "audio",
+    "haptics",
+    "storage"
+  ],
+  "dependencies": [],
+  "display": "fullscreen",
+  "onboarding": {
+    "kind": "one_line",
+    "version": 1,
+    "message": "Tap between two letters, then drag to fix the gap."
+  },
+  "memory": {
+    "records": {
+      "score": {
+        "label": "Kerning Score",
+        "valueType": "number",
+        "order": "desc",
+        "format": "integer",
+        "periods": [
+          "daily",
+          "weekly",
+          "all_time"
+        ],
+        "scopes": [
+          "following",
+          "global"
+        ],
+        "dedupe": "best_per_user"
+      }
+    }
+  }
+}
