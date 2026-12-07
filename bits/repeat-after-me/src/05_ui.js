@@ -64,7 +64,8 @@ const ICON_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const pad2 = n => String(n).padStart(2, '0');
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// names only ever land in text, so &, < and > are all that need escaping
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function createUI(root) {
   const U = {};

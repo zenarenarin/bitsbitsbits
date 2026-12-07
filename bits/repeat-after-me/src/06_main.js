@@ -29,6 +29,11 @@ window.plethoraBit = {
     // ---- surfaces: the painted pond underneath, type on top ----
     const canvas = ctx.createCanvas({ touchAction: 'none', layer: 'content' });
     canvas.style.background = C.forest;
+    makeSurface = () => {
+      const c = ctx.createCanvas2D({ layer: 'background', input: 'passthrough' });
+      c.style.display = 'none';
+      return c;
+    };
     const uiRoot = ctx.createRoot({ layer: 'overlay', input: 'passthrough' });
     const ui = createUI(uiRoot);
     ui.setMuted(save.muted);

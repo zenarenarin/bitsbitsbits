@@ -286,9 +286,13 @@ function computeLayout(W, H, area) {
 }
 
 // ---------- canvas primitives ----------
+// Painting surfaces live off screen. OffscreenCanvas where the WebView has
+// it; otherwise a hidden canvas from the SDK (set by the director).
+let makeSurface = null;
 function paint(w, h, k, draw) {
-  const c = document.createElement('canvas');
-  c.width = Math.max(2, Math.ceil(w * k)); c.height = Math.max(2, Math.ceil(h * k));
+  const cw = Math.max(2, Math.ceil(w * k)), ch = Math.max(2, Math.ceil(h * k));
+  const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(cw, ch) : makeSurface(cw, ch);
+  c.width = cw; c.height = ch;
   const g = c.getContext('2d');
   g.scale(c.width / w, c.height / h);
   g.lineCap = 'round'; g.lineJoin = 'round';
@@ -1676,7 +1680,8 @@ const ICON_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const pad2 = n => String(n).padStart(2, '0');
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// names only ever land in text, so &, < and > are all that need escaping
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function createUI(root) {
   const U = {};
@@ -1795,6 +1800,11 @@ window.plethoraBit = {
     // ---- surfaces: the painted pond underneath, type on top ----
     const canvas = ctx.createCanvas({ touchAction: 'none', layer: 'content' });
     canvas.style.background = C.forest;
+    makeSurface = () => {
+      const c = ctx.createCanvas2D({ layer: 'background', input: 'passthrough' });
+      c.style.display = 'none';
+      return c;
+    };
     const uiRoot = ctx.createRoot({ layer: 'overlay', input: 'passthrough' });
     const ui = createUI(uiRoot);
     ui.setMuted(save.muted);

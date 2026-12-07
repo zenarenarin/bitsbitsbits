@@ -39,9 +39,13 @@ function computeLayout(W, H, area) {
 }
 
 // ---------- canvas primitives ----------
+// Painting surfaces live off screen. OffscreenCanvas where the WebView has
+// it; otherwise a hidden canvas from the SDK (set by the director).
+let makeSurface = null;
 function paint(w, h, k, draw) {
-  const c = document.createElement('canvas');
-  c.width = Math.max(2, Math.ceil(w * k)); c.height = Math.max(2, Math.ceil(h * k));
+  const cw = Math.max(2, Math.ceil(w * k)), ch = Math.max(2, Math.ceil(h * k));
+  const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(cw, ch) : makeSurface(cw, ch);
+  c.width = cw; c.height = ch;
   const g = c.getContext('2d');
   g.scale(c.width / w, c.height / h);
   g.lineCap = 'round'; g.lineJoin = 'round';
