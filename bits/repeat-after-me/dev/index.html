@@ -41,7 +41,7 @@ const ctx = {
   music: { unlock: async () => {}, play: () => ({}), sting: () => Promise.resolve() },
   platform: { error(p) { window.__platformError = p; }, ready() { window.__ready = true; }, start() {}, interact() {}, milestone() {}, fail(p) { window.__failed = p; }, complete() {}, haptic() {}, setScore() {}, emit() {} },
   game: {
-    loop(o) { let last = performance.now(); const f = t => { o.update && o.update(Math.min(100, t - last)); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f); return {}; },
+    loop(o) { window.__loopUpdate = o.update; if (location.search.includes('manual')) return {}; let last = performance.now(); const f = t => { o.update && o.update(Math.min(100, t - last)); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f); return {}; },
     score() { let v = 0; return { leaderboard: async () => ({ rows: [{ username: 'heron_fan', value: 4200, userId: 'a' }, { username: 'lily', value: 3100, userId: 'b' }, { username: 'you', value: v, userId: 'me' }], viewerRank: { rank: 3, value: v, userId: 'me' }, totalRanked: 41 }), set: x => { v = x; }, reset: () => { v = 0; }, submit: async () => ({ ok: true }), get value() { return v; } }; }
   }
 };
