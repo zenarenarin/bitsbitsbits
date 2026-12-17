@@ -106,7 +106,7 @@ window.plethoraBit = {
     const game = createGame((Date.now() ^ 0x5bd1e995) >>> 0);
     const scoreTrack = ctx.game && ctx.game.score ? ctx.game.score() : null;
     let sessionBest = 0, queue = [], lockedUntil = 0, attempt = 0, wash = 0, washTarget = 0, washColor = C.ink;
-    let calm = true;
+    let calm = true, patience = 0, waitFrom = 0;
     const subj = id => view.subjects[id];
 
     function play(id, speed) {
@@ -120,8 +120,10 @@ window.plethoraBit = {
         for (const id of SUBJECT_IDS) if (subj(id)) subj(id).reset();
         ui.setLevel(info.level);
         ui.dots(info.sequence.length);
-        ui.note(`<small>ROUND ${pad2(info.level)} &middot; ${info.sequence.length} ACTIONS</small>`);
         const tempo = info.tempo, R = rng(info.level * 977 + clock);
+        patience = tempo.patience; ui.patience(null);
+        ui.note(`<small>ROUND ${pad2(info.level)} &middot; ${info.sequence.length} ACTIONS` + (tempo.tag ? ` &middot; <b class="tag">NEW: ${tempo.tag}</b>` : '') + '</small>');
+        audio.setPhase('watch', info.level);
         let t = prev === STATES.ROUND_COMPLETE ? 500 : 1100;
         after(t - 450, () => ui.phase('WATCH CLOSELY'));
         info.sequence.forEach((id, i) => {
@@ -131,9 +133,10 @@ window.plethoraBit = {
         });
         after(t + tempo.lead - tempo.gap, () => game.beginPlayerTurn(clock));
       } else if (state === STATES.PLAYER_TURN) {
+        waitFrom = clock;
         if (!info.resumed) {
-          ui.dotsAll(''); ui.phase('YOUR TURN'); ui.note('<small>TAP THEM IN ORDER</small>');
-          haptic('light');
+          ui.dotsAll(''); ui.phase('YOUR TURN'); ui.note(patience ? `<small>TAP THEM IN ORDER &middot; ${(patience / 1000).toFixed(1)}s A TAP</small>` : '<small>TAP THEM IN ORDER</small>');
+          haptic('light'); audio.setPhase('play', game.level);
         }
         if (queue.length) tap(queue.shift(), true);
       } else if (state === STATES.ROUND_COMPLETE) {
@@ -143,7 +146,7 @@ window.plethoraBit = {
         ui.dotsAll('on');
         ui.setScore(info.score);
         if (scoreTrack) scoreTrack.set(info.score, { reason: 'round' });
-        audio.round(); haptic('success');
+        audio.round(); audio.setPhase('win', info.level); haptic('success'); ui.patience(null);
         try { ctx.platform.milestone('level_' + info.level, { score: info.score }); } catch (e) { }
         // the pond answers: rings across the water
         const W = L.W;
@@ -161,20 +164,23 @@ window.plethoraBit = {
       const res = game.input(id, clock);
       if (res.ignored) return;
       try { ctx.platform.interact({ type: 'tap', subject: id, correct: !!res.correct }); } catch (e) { }
+      ui.patience(null);
       if (res.correct) {
         const r = play(id, PLAYER_SPEED);
-        lockedUntil = clock + r.lock;
+        // a double lets the first action finish before the second begins
+        lockedUntil = clock + (game.sequence[res.index + 1] === id ? r.dur : r.lock);
         ui.dot(res.index, 'on'); audio.confirm(res.index); haptic('light');
-        after(r.lock, () => game.resolveFeedback());
-      } else {
-        const s = subj(id);
-        if (s) { s.fail(); const h = s.hits()[0]; view.ripple(h[0], Math.max(L.horizon + 10, h[1] + 20), 1.2); }
-        ui.dot(res.index, 'bad'); ui.phase('NOT QUITE'); ui.note('<small>IT WAS THIS ONE</small>');
-        audio.wrong(); haptic('error');
-        washColor = C.coralDark; washTarget = 0.16; after(260, () => { washTarget = 0; });
-        after(650, () => { const e = subj(res.expected); if (e) { e.hint(); play(res.expected, 1.2); } });
-        after(2300, () => game.finish());
-      }
+        after(lockedUntil - clock, () => game.resolveFeedback());
+      } else wrongTap(res);
+    }
+    function wrongTap(res) {
+      const s = res.id && subj(res.id);
+      if (s) { s.fail(); const h = s.hits()[0]; view.ripple(h[0], Math.max(L.horizon + 10, h[1] + 20), 1.2); }
+      ui.dot(res.index, 'bad'); ui.phase(res.timeout ? 'TOO SLOW' : 'NOT QUITE'); ui.note(res.timeout ? '<small>THIS ONE WAS NEXT</small>' : '<small>IT WAS THIS ONE</small>');
+      audio.wrong(); audio.setPhase('miss', game.level); haptic('error'); ui.patience(null);
+      washColor = C.coralDark; washTarget = 0.16; after(260, () => { washTarget = 0; });
+      after(650, () => { const e = subj(res.expected); if (e) { e.hint(); play(res.expected, 1.2); } });
+      after(2300, () => game.finish());
     }
 
     function finishRun(sum) {
@@ -183,7 +189,7 @@ window.plethoraBit = {
       sessionBest = Math.max(sessionBest, sum.score);
       ui.showBottom(false);
       ui.showResult(sum, sessionBest, isBest);
-      audio.over(isBest);
+      audio.over(isBest); audio.setPhase('over', sum.levelReached);
       try { ctx.platform.fail({ score: sum.score, level: sum.levelReached, longest: sum.longest }); } catch (e) { }
       // record the run, then show the board. Replay never waits on this.
       const owner = attempt;
@@ -266,6 +272,12 @@ window.plethoraBit = {
       wash = lerp(wash, washTarget, 1 - Math.exp(-dt / (washTarget > wash ? 60 : 380)));
       view.setWash(wash, washColor);
       ui.tick(dt);
+      // the patience limit: measured from the moment a tap could be made
+      if (patience && game.state === STATES.PLAYER_TURN && !queue.length && clock >= lockedUntil) {
+        const left = 1 - (clock - waitFrom) / patience;
+        if (left <= 0) { const res = game.timeout(); if (!res.ignored) wrongTap(res); }
+        else ui.patience(left);
+      }
       audio.tick(dt, calm);
       if (built) view.render();
     }

@@ -27,24 +27,38 @@ const TRANSITIONS = {
 // Level 1: 3 actions, level 2: 4 ... and on, one more each level.
 function sequenceLength(level) { return level + 2; }
 
-// How the demonstration is paced. speed scales every action's duration
-// (1 = comfortable), gap is the rest between actions, jitter (advanced
-// levels only) varies that rest so the rhythm can't simply be counted.
-function tempoFor(level) {
-  const k = clamp((level - 1) / 9, 0, 1);
+// The difficulty curve. Every level asks a little more, and new demands
+// arrive one at a time, each announced on the round it first appears:
+//   L1-3   learn the pond: short, distinct sequences, a comfortable pace
+//   L4     QUICKER       the demonstration speeds up steadily from here
+//   L5     ON THE CLOCK  a patience limit between taps, shrinking each level
+//   L7     DOUBLES       a subject may act twice in a row
+//   L10    OFF THE BEAT  the rests between actions stop being even
+//   L13    FULL FLIGHT   top pace, the shortest patience, the most doubles
+// speed scales each action's duration, gap is the rest between actions,
+// patience is the longest pause allowed before each tap (0 = no limit).
+const DIFFICULTY_TAGS = { 4: 'QUICKER', 5: 'ON THE CLOCK', 7: 'DOUBLES', 10: 'OFF THE BEAT', 13: 'FULL FLIGHT' };
+function difficultyFor(level) {
+  const k = clamp((level - 1) / 14, 0, 1);         // overall ramp, levels 1-15
+  const q = clamp((level - 3) / 12, 0, 1);         // pace ramp: felt from level 4
+  const pk = clamp((level - 5) / 9, 0, 1);         // patience ramp, levels 5-14
   return {
-    speed: lerp(1, 1.4, ease.sine(k)),
-    gap: Math.round(lerp(560, 200, k)),
-    jitter: level >= 6 ? clamp((level - 5) * 0.08, 0, 0.4) : 0,
-    lead: level <= 2 ? 650 : 450, // pause after the last action
+    speed: lerp(1, 1.8, Math.pow(q, 0.85)),
+    gap: Math.round(lerp(600, 140, Math.pow(k, 0.8))),
+    jitter: level >= 10 ? clamp(0.18 + (level - 10) * 0.07, 0, 0.5) : 0,
+    lead: level <= 2 ? 650 : Math.round(lerp(500, 300, k)),
+    patience: level >= 5 ? Math.round(lerp(6500, 2400, ease.sine(pk))) : 0,
+    doubles: level >= 7 ? clamp(0.12 + (level - 7) * 0.035, 0, 0.32) : 0,
+    tag: DIFFICULTY_TAGS[level] || null,
   };
 }
+const tempoFor = difficultyFor;
 
 // A fresh sequence each round. Short sequences use each subject at most
-// once. Longer ones never repeat a subject back to back (one action twice
-// in a row reads as a single long action) and never alternate the same
-// pair four times running (A B A B blurs into a pattern, not a memory).
-function generateSequence(len, rand) {
+// once. Longer ones avoid back-to-back repeats (until DOUBLES allows one,
+// never three in a row) and never alternate the same pair four times
+// running (A B A B blurs into a pattern, not a memory).
+function generateSequence(len, rand, doubles) {
   const ids = SUBJECT_IDS;
   if (len <= ids.length) {
     const pool = ids.slice();
@@ -54,6 +68,7 @@ function generateSequence(len, rand) {
   const seq = [];
   const count = Object.fromEntries(ids.map(id => [id, 0]));
   for (let i = 0; i < len; i++) {
+    if (doubles && i > 0 && seq[i - 1] !== seq[i - 2] && rand() < doubles) { seq.push(seq[i - 1]); count[seq[i - 1]]++; continue; }
     let cands = ids.filter(id => id !== seq[i - 1]);
     cands = cands.filter(id => !(i >= 3 && seq[i - 2] === id && seq[i - 3] === seq[i - 1]));
     // gentle balance: subjects already used often are less likely
@@ -111,10 +126,11 @@ function createGame(seed) {
     newRound();
   };
   function newRound() {
-    g.sequence = generateSequence(sequenceLength(g.level), rand);
+    const diff = difficultyFor(g.level);
+    g.sequence = generateSequence(sequenceLength(g.level), rand, diff.doubles);
     g.index = 0; g.intervals = []; g.failedAt = -1;
     g.levelReached = Math.max(g.levelReached, g.level);
-    set(STATES.OBSERVING, { level: g.level, sequence: g.sequence.slice(), tempo: tempoFor(g.level) });
+    set(STATES.OBSERVING, { level: g.level, sequence: g.sequence.slice(), tempo: diff });
   }
   g.beginPlayerTurn = function (nowMs) {
     g.turnStart = g.lastTap = nowMs; g.index = 0; g.intervals = [];
@@ -136,6 +152,14 @@ function createGame(seed) {
     }
     g.failedAt = g.index;
     const res = { correct: false, index: g.index, id, expected };
+    set(STATES.WRONG_INPUT, res);
+    return res;
+  };
+  // The patience limit ran out before the next tap.
+  g.timeout = function () {
+    if (g.state !== STATES.PLAYER_TURN) return { ignored: true };
+    g.failedAt = g.index;
+    const res = { correct: false, timeout: true, index: g.index, id: null, expected: g.sequence[g.index] };
     set(STATES.WRONG_INPUT, res);
     return res;
   };

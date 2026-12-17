@@ -26,6 +26,10 @@ const UI_CSS = `
 .ram-title h1 .amp{font-style:italic;color:${C.coralDark}}
 .ram-bottom{position:absolute;left:0;right:0;text-align:center;color:${C.paper};display:flex;flex-direction:column;align-items:center;gap:12px}
 .ram-note{font-family:${SERIF};font-style:italic;font-size:18px;line-height:1.25;min-height:22px;transition:opacity .4s;text-shadow:0 1px 10px rgba(14,42,34,.6)}
+.ram-note .tag{font-weight:700;color:${C.pollen};opacity:1}
+.ram-pat{width:132px;height:2px;border-radius:2px;background:rgba(231,220,192,.18);overflow:hidden;transition:opacity .3s;margin-top:-4px}
+.ram-pat i{display:block;height:100%;width:100%;background:${C.paper};transform-origin:left center}
+.ram-pat.low i{background:${C.coral}}
 .ram-note small{font-family:${SANS};font-style:normal;font-weight:600;font-size:10px;letter-spacing:.2em;opacity:.8}
 .ram-phase{font-weight:600;font-size:12px;letter-spacing:.42em;padding-left:.42em;min-height:15px;text-shadow:0 1px 10px rgba(14,42,34,.7)}
 .ram-phase.in{animation:ramIn .7s cubic-bezier(.2,.7,.2,1)}
@@ -86,6 +90,7 @@ function createUI(root) {
   const bottom = el('div', 'ram-bottom');
   const phase = el('div', 'ram-phase', '', bottom);
   const dots = el('div', 'ram-dots', '', bottom);
+  const pat = el('div', 'ram-pat ram-hide', '<i></i>', bottom), patBar = pat.firstChild;
   const note = el('div', 'ram-note', 'Watch closely. Then repeat.', bottom);
   U.start = el('button', 'ram-btn', 'START', bottom);
 
@@ -130,6 +135,13 @@ function createUI(root) {
   U.dots = n => { dots.innerHTML = ''; dotEls = []; for (let i = 0; i < n; i++) dotEls.push(el('span', 'ram-dot', '', dots)); };
   U.dot = (i, state) => { const d = dotEls[i]; if (d) d.className = 'ram-dot' + (state ? ' ' + state : ''); };
   U.dotsAll = state => dotEls.forEach(d => { d.className = 'ram-dot' + (state ? ' ' + state : ''); });
+  // the patience bar drains toward the next tap's limit; null hides it
+  U.patience = f => {
+    if (f === null) { if (!pat.classList.contains('ram-hide')) pat.classList.add('ram-hide'); return; }
+    pat.classList.remove('ram-hide');
+    patBar.style.transform = `scaleX(${clamp(f, 0, 1).toFixed(3)})`;
+    pat.classList.toggle('low', f < 0.3);
+  };
   U.showBottom = v => bottom.classList.toggle('ram-hide', !v);
   U.showResult = function (sum, sessionBest, isBest) {
     q('.sc').textContent = fmt(sum.score);

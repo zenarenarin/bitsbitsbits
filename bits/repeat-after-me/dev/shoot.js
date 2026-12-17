@@ -16,7 +16,7 @@ const srv = http.createServer((q, r) => { const f = path.join(root, decodeURICom
   await p.click('.ram-btn');
   await p.waitForTimeout(2200);
   await p.screenshot({ path: out + '/2-demo.png' });
-  await p.waitForFunction(() => window.__ram.game.state === 'PLAYER_TURN', null, { timeout: 20000 });
+  await p.waitForFunction(() => window.__ram.game.state === 'PLAYER_TURN', null, { timeout: 60000 });
   const seq = await p.evaluate(() => window.__ram.game.sequence.slice());
   // tap each subject at its hit centre, like a player
   for (const id of seq) {

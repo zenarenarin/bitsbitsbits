@@ -104,24 +104,38 @@ const TRANSITIONS = {
 // Level 1: 3 actions, level 2: 4 ... and on, one more each level.
 function sequenceLength(level) { return level + 2; }
 
-// How the demonstration is paced. speed scales every action's duration
-// (1 = comfortable), gap is the rest between actions, jitter (advanced
-// levels only) varies that rest so the rhythm can't simply be counted.
-function tempoFor(level) {
-  const k = clamp((level - 1) / 9, 0, 1);
+// The difficulty curve. Every level asks a little more, and new demands
+// arrive one at a time, each announced on the round it first appears:
+//   L1-3   learn the pond: short, distinct sequences, a comfortable pace
+//   L4     QUICKER       the demonstration speeds up steadily from here
+//   L5     ON THE CLOCK  a patience limit between taps, shrinking each level
+//   L7     DOUBLES       a subject may act twice in a row
+//   L10    OFF THE BEAT  the rests between actions stop being even
+//   L13    FULL FLIGHT   top pace, the shortest patience, the most doubles
+// speed scales each action's duration, gap is the rest between actions,
+// patience is the longest pause allowed before each tap (0 = no limit).
+const DIFFICULTY_TAGS = { 4: 'QUICKER', 5: 'ON THE CLOCK', 7: 'DOUBLES', 10: 'OFF THE BEAT', 13: 'FULL FLIGHT' };
+function difficultyFor(level) {
+  const k = clamp((level - 1) / 14, 0, 1);         // overall ramp, levels 1-15
+  const q = clamp((level - 3) / 12, 0, 1);         // pace ramp: felt from level 4
+  const pk = clamp((level - 5) / 9, 0, 1);         // patience ramp, levels 5-14
   return {
-    speed: lerp(1, 1.4, ease.sine(k)),
-    gap: Math.round(lerp(560, 200, k)),
-    jitter: level >= 6 ? clamp((level - 5) * 0.08, 0, 0.4) : 0,
-    lead: level <= 2 ? 650 : 450, // pause after the last action
+    speed: lerp(1, 1.8, Math.pow(q, 0.85)),
+    gap: Math.round(lerp(600, 140, Math.pow(k, 0.8))),
+    jitter: level >= 10 ? clamp(0.18 + (level - 10) * 0.07, 0, 0.5) : 0,
+    lead: level <= 2 ? 650 : Math.round(lerp(500, 300, k)),
+    patience: level >= 5 ? Math.round(lerp(6500, 2400, ease.sine(pk))) : 0,
+    doubles: level >= 7 ? clamp(0.12 + (level - 7) * 0.035, 0, 0.32) : 0,
+    tag: DIFFICULTY_TAGS[level] || null,
   };
 }
+const tempoFor = difficultyFor;
 
 // A fresh sequence each round. Short sequences use each subject at most
-// once. Longer ones never repeat a subject back to back (one action twice
-// in a row reads as a single long action) and never alternate the same
-// pair four times running (A B A B blurs into a pattern, not a memory).
-function generateSequence(len, rand) {
+// once. Longer ones avoid back-to-back repeats (until DOUBLES allows one,
+// never three in a row) and never alternate the same pair four times
+// running (A B A B blurs into a pattern, not a memory).
+function generateSequence(len, rand, doubles) {
   const ids = SUBJECT_IDS;
   if (len <= ids.length) {
     const pool = ids.slice();
@@ -131,6 +145,7 @@ function generateSequence(len, rand) {
   const seq = [];
   const count = Object.fromEntries(ids.map(id => [id, 0]));
   for (let i = 0; i < len; i++) {
+    if (doubles && i > 0 && seq[i - 1] !== seq[i - 2] && rand() < doubles) { seq.push(seq[i - 1]); count[seq[i - 1]]++; continue; }
     let cands = ids.filter(id => id !== seq[i - 1]);
     cands = cands.filter(id => !(i >= 3 && seq[i - 2] === id && seq[i - 3] === seq[i - 1]));
     // gentle balance: subjects already used often are less likely
@@ -188,10 +203,11 @@ function createGame(seed) {
     newRound();
   };
   function newRound() {
-    g.sequence = generateSequence(sequenceLength(g.level), rand);
+    const diff = difficultyFor(g.level);
+    g.sequence = generateSequence(sequenceLength(g.level), rand, diff.doubles);
     g.index = 0; g.intervals = []; g.failedAt = -1;
     g.levelReached = Math.max(g.levelReached, g.level);
-    set(STATES.OBSERVING, { level: g.level, sequence: g.sequence.slice(), tempo: tempoFor(g.level) });
+    set(STATES.OBSERVING, { level: g.level, sequence: g.sequence.slice(), tempo: diff });
   }
   g.beginPlayerTurn = function (nowMs) {
     g.turnStart = g.lastTap = nowMs; g.index = 0; g.intervals = [];
@@ -213,6 +229,14 @@ function createGame(seed) {
     }
     g.failedAt = g.index;
     const res = { correct: false, index: g.index, id, expected };
+    set(STATES.WRONG_INPUT, res);
+    return res;
+  };
+  // The patience limit ran out before the next tap.
+  g.timeout = function () {
+    if (g.state !== STATES.PLAYER_TURN) return { ignored: true };
+    g.failedAt = g.index;
+    const res = { correct: false, timeout: true, index: g.index, id: null, expected: g.sequence[g.index] };
     set(STATES.WRONG_INPUT, res);
     return res;
   };
@@ -1439,15 +1463,16 @@ function makeLily(V, L, k, env) {
 // ---- 04_audio.js ----
 // =====================================================================
 // Procedural sound. A pond at dusk (water, insects, the odd drop), a
-// sparse pentatonic thumb-piano bed, and a voice for each subject. Each
-// subject keeps one pitch so the ear can help the eye remember.
+// generative song underneath (see MUSIC below), and a voice for each
+// subject. Each subject keeps one pitch so the ear can help the eye
+// remember; the song only ever moves between keys that contain those
+// five pitches, so taps always land in tune.
 // =====================================================================
 function createAudio() {
   const A = { ok: false, muted: false };
-  let ac, master, bus, wet, nb, amb, bedGain, nextNote = 0, nextDrop = 0, nextChirp = 0, duck = 1;
+  let ac, master, bus, wet, nb, amb, bedGain, nextDrop = 0, nextChirp = 0, duck = 1;
   // D major pentatonic, one pitch per subject
   const PITCH = { frog: 146.83, lily: 220.0, heron: 329.63, dragonfly: 493.88, firefly: 739.99 };
-  const BED = [293.66, 329.63, 369.99, 440, 493.88, 587.33, 659.25];
 
   A.unlock = function () {
     try {
@@ -1472,8 +1497,9 @@ function createAudio() {
         const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 0.09; lg.gain.value = 0.07; lfo.connect(lg); lg.connect(water.g.gain); lfo.start();
         const ins = loopNoise('bandpass', 6200, 9, 0.012, amb);
         const am = ac.createOscillator(), ag = ac.createGain(); am.frequency.value = 23; ag.gain.value = 0.01; am.connect(ag); ag.connect(ins.g.gain); am.start();
-        bedGain = ac.createGain(); bedGain.gain.value = 0.55; bedGain.connect(bus);
-        amb.gain.setTargetAtTime(1, ac.currentTime, 1.5);
+        bedGain = ac.createGain(); bedGain.gain.value = 0; bedGain.connect(bus);
+        try { musicInit(); } catch (e) { M.off = true; } // the song is optional; the voices are not
+        amb.gain.setTargetAtTime(0.5, ac.currentTime, 1.5); // sits under the song
         A.ok = true;
       }
       if (ac.state === 'suspended') ac.resume();
@@ -1588,17 +1614,13 @@ function createAudio() {
   A.tap = function () { if (A.ok) tone(990, 0.05, { vol: 0.02, rev: 0.2 }); };
 
   // ---- the living pond: called every frame ----
-  A.tick = function (dtMs, calm) {
-    if (!A.ok || A.muted) return;
+  A.tick = function (dtMs) {
+    if (!A.ok) return;
     const now = ac.currentTime;
-    duck = Math.min(1, duck + dtMs / 2600);
-    bedGain.gain.setTargetAtTime((calm ? 0.55 : 0.32) * duck, now, 0.2);
-    if (now >= nextNote) {
-      const f = BED[Math.floor(Math.random() * BED.length)] * (Math.random() < 0.3 ? 0.5 : 1);
-      pluck(f, 0.02 + Math.random() * 0.015, 0, bedGain);
-      if (Math.random() < 0.3) pluck(f * 1.5, 0.012, 0.35, bedGain);
-      nextNote = now + 1.4 + Math.random() * 2.4;
-    }
+    if (A.muted) { M.next = Math.max(M.next, now + 0.05); return; }
+    duck = Math.min(1, duck + dtMs / 1400);
+    bedGain.gain.setTargetAtTime(PHASE_GAIN[M.phase] * (0.55 + 0.45 * duck), now, 0.12);
+    if (!M.off) { try { schedule(now); } catch (e) { M.off = true; } }
     if (now >= nextDrop) {
       const f = 700 + Math.random() * 900;
       tone(f, 0.09, { f2: f * 1.9, glide: 0.06, vol: 0.012 + Math.random() * 0.01, rev: 0.5, pan: Math.random() * 2 - 1 });
@@ -1609,6 +1631,266 @@ function createAudio() {
       for (let i = 0; i < n; i++) tone(4300 + Math.random() * 200, 0.03, { vol: 0.005, delay: i * 0.07, rev: 0.3, pan });
       nextChirp = now + 3 + Math.random() * 6;
     }
+  };
+
+  // =====================================================================
+  // MUSIC. A small generative band: soft pad, bass, a marimba-like arp,
+  // a hummable lead with a tempo-synced echo, and light percussion.
+  // The song is built from 8-bar sections. Each section draws a new chord
+  // progression, a new two-bar hook (rhythm + melodic contour) and its
+  // answer, new arp/bass/drum patterns and a lead timbre, and may move to
+  // a related key (D, G or A major: all three hold the subjects' D
+  // pentatonic). Within a section the hook repeats, re-fitted to each
+  // chord, so it sticks; across sections everything turns over, so it
+  // never loops. Tempo and density climb with the level. During the
+  // demonstration the band drops to pad, bass and pulse so the subjects'
+  // voices stay clear; on the player's turn it comes back in full.
+  // =====================================================================
+  const SCALE = [0, 2, 4, 5, 7, 9, 11];
+  const KEYS = [0, 5, -5];                       // D, G, A major around D3
+  const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+  const PROGS = [[0, 4, 5, 3], [5, 3, 0, 4], [0, 5, 3, 4], [3, 4, 2, 5], [1, 4, 0, 5], [0, 3, 5, 4], [5, 4, 3, 4], [0, 2, 3, 4], [3, 0, 4, 5], [0, 4, 3, 3]];
+  const HOOKS = [
+    'x..x..x.x.x.....x..x..x.x.......', 'x.x.x...x..x....x.x.x...x.x.x...',
+    '..x.x.x.x...x.....x.x.x.x...x...', 'x...x.x...x.x...x...x.x...x.....',
+    'x..x..x...x.x.x.x..x..x...x.....', 'x.xx..x.x.xx....x.xx..x.x...x...',
+    'x.....x.x.x.x...x.....x.x.......', '..x..x..x.x.x...x..x..x.x.x.....',
+  ];
+  const ARPS = [[0, 1, 2, 3], [0, 2, 1, 2], [3, 2, 1, 2], [0, 1, 2, 1, 3, 2, 1, 2], [0, 2, 3, 2], [0, 1, 3, 1, 2, 1, 3, 1]];
+  const BASSES = ['R..R..R...R.F...', 'R...R.F.R...O.F.', 'R.....RR..R.F.R.', 'R..O..R..F..R.F.', 'R.R...R.R...F.O.', 'R..R..O.R..R..F.'];
+  const KICKS = ['x.......x.......', 'x.....x...x.....', 'x...x...x...x...', 'x..x....x.x.....'];
+  const LEADS = ['triangle', 'square', 'bell', 'sawtooth'];
+  // how loud the band sits in each phase of the game
+  const PHASE_GAIN = { intro: 0.85, watch: 0.42, play: 0.9, win: 1, miss: 0.5, over: 0.6 };
+  const M = { bpm: 92, target: 92, step: 0, bar: 0, next: 0, sec: null, phase: 'intro', level: 1, fresh: false };
+  let mBus, echo, echoFb, keyIx = 0;
+
+  function musicInit() {
+    mBus = ac.createGain(); mBus.gain.value = 1.7; mBus.connect(bedGain);
+    // a tempo-synced echo for the lead: dotted eighth, darkened each repeat
+    echo = ac.createDelay(1.5); echoFb = ac.createGain(); echoFb.gain.value = 0.32;
+    const tone_ = ac.createBiquadFilter(); tone_.type = 'lowpass'; tone_.frequency.value = 2400;
+    const echoOut = ac.createGain(); echoOut.gain.value = 0.45;
+    echo.connect(tone_); tone_.connect(echoFb); echoFb.connect(echo); tone_.connect(echoOut); echoOut.connect(mBus);
+    M.next = ac.currentTime + 0.1; M.step = 0; M.bar = 0;
+    newSection(true);
+  }
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  const sd = () => 60 / M.bpm / 4;                // one sixteenth, seconds
+  function degMidi(d, oct) {                      // scale degree -> MIDI in the current key
+    const o = Math.floor(d / 7), i = ((d % 7) + 7) % 7;
+    return 50 + M.sec.key + 12 * (oct + o) + SCALE[i];
+  }
+  // a hook: a two-bar rhythm and a contour. The contour moves in gestures:
+  // runs of steps in one direction, the odd leap answered by a step back,
+  // at most one repeated note, so it sings rather than wanders.
+  function makeHook() {
+    const rh = pick(HOOKS), on = [], steps = [];
+    for (let i = 0; i < 32; i++) if (rh[i] === 'x') on.push(i);
+    let dir = Math.random() < 0.5 ? 1 : -1, back = 0, rep = false;
+    for (let i = 0; i < on.length; i++) {
+      let st;
+      if (i === 0) st = 0;
+      else if (back) { st = back; back = 0; }
+      else {
+        const r = Math.random();
+        if (r < 0.16) { st = dir * pick([2, 3]); back = -dir; }
+        else if (r < 0.3 && !rep) st = 0;
+        else st = dir * (Math.random() < 0.78 ? 1 : 2);
+        if (Math.random() < 0.28) dir = -dir;
+      }
+      rep = st === 0 && i > 0; steps.push(st);
+    }
+    return { on, steps };
+  }
+  const isTone = (d, r) => { const k = (((d - r) % 7) + 7) % 7; return k === 0 || k === 2 || k === 4; };
+  // fit a hook to two bars of chords: strong beats land on chord tones,
+  // nudged in the direction the line was already moving
+  function realize(h, chords, start, cadence) {
+    let d = start; const out = [];
+    h.on.forEach((st, i) => {
+      const step = h.steps[i]; d += step;
+      if (d > 13) d -= 2 * (d - 13); if (d < 5) d += 2 * (5 - d);
+      const c = chords[st >> 4];
+      if (st % 8 === 0 && !isTone(d, c)) d += (step < 0 ? -1 : 1);
+      if (d > 13 || d < 5) d = nearestTone(d, [c]);
+      const nx = i + 1 < h.on.length ? h.on[i + 1] : 32;
+      out.push({ st, d, len: nx - st });
+    });
+    if (cadence && out.length) { const l = out[out.length - 1]; l.d = nearestTone(l.d, [chords[1]]); l.len = Math.max(l.len, 6); }
+    return out;
+  }
+  function nearestTone(d, chordRoots) {
+    let best = d, bd = 99;
+    for (const r of chordRoots) for (let o = -14; o <= 21; o += 7) for (const k of [0, 2, 4]) {
+      const t = r + k + o; if (Math.abs(t - d) < bd) { bd = Math.abs(t - d); best = t; }
+    }
+    return best;
+  }
+  function newSection(first) {
+    if (!first && Math.random() < 0.4) keyIx = (keyIx + 1 + Math.floor(Math.random() * 2)) % KEYS.length;
+    const sec = {
+      key: first ? 0 : KEYS[keyIx], prog: pick(PROGS), arp: pick(ARPS), bass: pick(BASSES), kick: pick(KICKS),
+      lead: pick(LEADS), arpOct: Math.random() < 0.5 ? 0 : 1, hookA: makeHook(), hookB: makeHook(), notes: [],
+      swing: Math.random() < 0.5 ? 0.14 : 0.04, leadRest: Math.random() < 0.25,
+    };
+    M.sec = sec;
+    // the 8-bar melody: A, A (on new chords), A, then the answer B
+    const ch = b => sec.prog[b % 4];
+    let start = 7 + sec.prog[0] % 7 + pick([0, 2, 4]); if (start > 12) start -= 7;
+    for (let p = 0; p < 4; p++) {
+      const chords = [ch(p * 2), ch(p * 2 + 1)];
+      const ph = realize(p === 3 ? sec.hookB : sec.hookA, chords, start, p === 3);
+      ph.forEach(n => sec.notes.push({ st: p * 32 + n.st, d: n.d, len: n.len }));
+    }
+  }
+  // how full the band is: grows with the level, thins while watching
+  function layers() {
+    const L = M.level, ph = M.phase;
+    const watch = ph === 'watch' || ph === 'miss';
+    return {
+      pad: true,
+      bass: ph !== 'over' || M.bar % 2 === 0,
+      kick: ph !== 'over',
+      hat: L >= 2 || ph === 'intro',
+      shaker: L >= 6 && !watch,
+      clap: L >= 9 && !watch && ph !== 'over',
+      arp: !watch,
+      arp16: L >= 7 && !watch,
+      lead: !watch && (ph === 'play' || ph === 'intro' || ph === 'win' || ph === 'over') && !M.sec.leadRest,
+      double: L >= 10 && !watch,
+    };
+  }
+  function schedule(now) {
+    if (M.next < now - 0.3) M.next = now + 0.05;   // after a stall, rejoin rather than catch up
+    while (M.next < now + 0.16) {
+      playStep(M.step % 16, M.bar, M.next);
+      M.next += sd(); M.step++;
+      if (M.step % 16 === 0) onBar();
+    }
+  }
+  function onBar() {
+    M.bar++;
+    M.bpm += (M.target - M.bpm) * 0.5;
+    if (Math.abs(M.target - M.bpm) < 0.3) M.bpm = M.target;
+    echo.delayTime.setTargetAtTime(Math.min(1.4, sd() * 3), ac.currentTime, 0.1);
+    if (M.bar % 8 === 0 || (M.fresh && M.bar % 2 === 0)) { M.fresh = false; M.bar = 0; newSection(false); }
+  }
+  function playStep(st, bar, t) {
+    const sec = M.sec, Ly = layers(), s16 = sd();
+    const tt = t + (st % 2 ? s16 * sec.swing : 0);
+    const root = sec.prog[bar % 4];
+    if (st === 0 && Ly.pad) padChord(root, t, s16 * 16);
+    if (Ly.kick && sec.kick[st] === 'x') kick(t, M.phase === 'watch' ? 0.7 : 1);
+    if (Ly.hat && st % 4 === 2) hat(tt, 0.012, 7800);
+    if (Ly.shaker && st % 2 === 1) hat(tt, st % 4 === 3 ? 0.006 : 0.004, 5200);
+    if (Ly.clap && (st === 4 || st === 12)) clap(t);
+    const b = sec.bass[st];
+    if (Ly.bass && b !== '.') {
+      const d = root + (b === 'F' ? 4 : b === 'O' ? 7 : 0);
+      bassNote(mtof(degMidi(d, -1)), tt, s16 * (b === 'R' ? 2.6 : 1.8));
+    }
+    if (Ly.arp && (Ly.arp16 || st % 2 === 0)) {
+      const i = Ly.arp16 ? st : st / 2, k = sec.arp[i % sec.arp.length];
+      const d = root + [0, 2, 4, 7][k];
+      arpNote(mtof(degMidi(d, sec.arpOct)), tt, Ly.arp16 ? 0.02 : 0.028, (i % 4 === 0) ? 1 : 0.7);
+    }
+    // fills: a rising run in the last half-bar before a new section
+    if (st >= 8 && Ly.arp && ((M.fresh && bar % 2 === 1) || bar % 8 === 7)) arpNote(mtof(degMidi(root + (st - 8), 2)), tt, 0.02, 1);
+    if (Ly.lead) {
+      const n = sec.notes.find(n => n.st === (bar % 8) * 16 + st);
+      if (n) {
+        const f = mtof(degMidi(n.d, 1)), dur = Math.min(0.7, n.len * s16 * 0.92);
+        leadNote(f, tt, dur, sec.lead, 0.045);
+        if (Ly.double) leadNote(f * 2, tt, dur * 0.8, 'triangle', 0.009);
+      }
+    }
+  }
+  // ---- the band's instruments (all scheduled at an absolute time) ----
+  function vca(t, a, peak, d, dest) {
+    const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d);
+    g.connect(dest || mBus); return g;
+  }
+  function osc(type, f, t, end, dest, detune) {
+    const o = ac.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t); if (detune) o.detune.value = detune;
+    o.connect(dest); o.start(t); o.stop(end); return o;
+  }
+  function kick(t, v) {
+    const g = vca(t, 0.004, 0.1 * v, 0.2);
+    const o = osc('sine', 130, t, t + 0.3, g); o.frequency.exponentialRampToValueAtTime(42, t + 0.16);
+  }
+  function hat(t, v, f) {
+    const s = ac.createBufferSource(); s.buffer = nb;
+    const fl = ac.createBiquadFilter(); fl.type = 'highpass'; fl.frequency.value = f;
+    const g = vca(t, 0.002, v, 0.045); s.connect(fl); fl.connect(g); s.start(t, Math.random()); s.stop(t + 0.08);
+  }
+  function clap(t) {
+    const s = ac.createBufferSource(); s.buffer = nb;
+    const fl = ac.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = 1700; fl.Q.value = 1.4;
+    const g = vca(t, 0.003, 0.03, 0.12); s.connect(fl); fl.connect(g);
+    const r = ac.createGain(); r.gain.value = 0.5; g.connect(r); r.connect(wet);
+    s.start(t, Math.random()); s.stop(t + 0.2);
+  }
+  function bassNote(f, t, d) {
+    const fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.Q.value = 2;
+    fl.frequency.setValueAtTime(900, t); fl.frequency.exponentialRampToValueAtTime(220, t + d);
+    const g = vca(t, 0.006, 0.05, d); fl.connect(g);
+    osc('triangle', f, t, t + d + 0.05, fl); osc('sine', f, t, t + d + 0.05, g);
+  }
+  function arpNote(f, t, v, acc) {
+    const g = vca(t, 0.003, v * acc, 0.32);
+    osc('triangle', f, t, t + 0.4, g);
+    const g2 = vca(t, 0.002, v * 0.35 * acc, 0.07); osc('sine', f * 4, t, t + 0.1, g2);
+    const r = ac.createGain(); r.gain.value = 0.35; g.connect(r); r.connect(wet);
+  }
+  function padChord(rootDeg, t, len) {
+    const fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = 850; fl.Q.value = 0.5;
+    const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.014, t + Math.min(0.5, len * 0.3));
+    g.gain.setTargetAtTime(0.0001, t + len * 0.85, len * 0.12);
+    fl.connect(g); g.connect(mBus);
+    const r = ac.createGain(); r.gain.value = 0.6; g.connect(r); r.connect(wet);
+    for (const k of [0, 2, 4]) {
+      const f = mtof(degMidi(rootDeg + k, 0));
+      osc('sawtooth', f, t, t + len * 1.3, fl, -7); osc('sawtooth', f, t, t + len * 1.3, fl, 7);
+    }
+  }
+  function leadNote(f, t, d, type, v) {
+    const g = vca(t, 0.012, v, d);
+    const e = ac.createGain(); e.gain.value = 0.6; g.connect(e); e.connect(echo);
+    if (type === 'bell') {
+      osc('sine', f, t, t + d + 0.1, g);
+      const g2 = vca(t, 0.004, v * 0.4, d * 0.5); osc('sine', f * 3, t, t + d, g2);
+      return;
+    }
+    const fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.Q.value = 1.2;
+    fl.frequency.setValueAtTime(type === 'triangle' ? 3200 : 2000, t);
+    fl.frequency.exponentialRampToValueAtTime(type === 'triangle' ? 1600 : 900, t + d);
+    fl.connect(g);
+    const o = osc(type, f, t, t + d + 0.1, fl);
+    if (d > 0.25) {                                // a little vibrato on held notes
+      const lf = ac.createOscillator(), lg = ac.createGain(); lf.frequency.value = 5.5;
+      lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * 0.012, t + d);
+      lf.connect(lg); lg.connect(o.frequency); lf.start(t); lf.stop(t + d + 0.1);
+    }
+    if (type !== 'triangle') {
+      const v2 = ac.createGain(); v2.gain.value = type === 'square' ? 0.55 : 0.45; // tame the brighter waves
+      fl.disconnect(); fl.connect(v2); v2.connect(g);
+    }
+  }
+  A._music = M; A._amb = () => amb; A._newSection = () => newSection(false); // for the offline render in dev/music.js
+  // the director tells the band where the game is
+  A.setPhase = function (phase, level) {
+    const prev = M.phase;
+    M.phase = phase; M.level = level || M.level;
+    const lv = M.level;
+    if (phase === 'intro') M.target = 92;
+    else if (phase === 'over') M.target = 84;
+    else M.target = Math.min(132, 96 + (lv - 1) * 3);
+    // a won round turns the song over at the next phrase, with a run into it
+    if (phase === 'win') M.fresh = true;
+    if (phase === 'over' && prev !== 'over') M.fresh = true;
   };
   return A;
 }
@@ -1642,6 +1924,10 @@ const UI_CSS = `
 .ram-title h1 .amp{font-style:italic;color:${C.coralDark}}
 .ram-bottom{position:absolute;left:0;right:0;text-align:center;color:${C.paper};display:flex;flex-direction:column;align-items:center;gap:12px}
 .ram-note{font-family:${SERIF};font-style:italic;font-size:18px;line-height:1.25;min-height:22px;transition:opacity .4s;text-shadow:0 1px 10px rgba(14,42,34,.6)}
+.ram-note .tag{font-weight:700;color:${C.pollen};opacity:1}
+.ram-pat{width:132px;height:2px;border-radius:2px;background:rgba(231,220,192,.18);overflow:hidden;transition:opacity .3s;margin-top:-4px}
+.ram-pat i{display:block;height:100%;width:100%;background:${C.paper};transform-origin:left center}
+.ram-pat.low i{background:${C.coral}}
 .ram-note small{font-family:${SANS};font-style:normal;font-weight:600;font-size:10px;letter-spacing:.2em;opacity:.8}
 .ram-phase{font-weight:600;font-size:12px;letter-spacing:.42em;padding-left:.42em;min-height:15px;text-shadow:0 1px 10px rgba(14,42,34,.7)}
 .ram-phase.in{animation:ramIn .7s cubic-bezier(.2,.7,.2,1)}
@@ -1702,6 +1988,7 @@ function createUI(root) {
   const bottom = el('div', 'ram-bottom');
   const phase = el('div', 'ram-phase', '', bottom);
   const dots = el('div', 'ram-dots', '', bottom);
+  const pat = el('div', 'ram-pat ram-hide', '<i></i>', bottom), patBar = pat.firstChild;
   const note = el('div', 'ram-note', 'Watch closely. Then repeat.', bottom);
   U.start = el('button', 'ram-btn', 'START', bottom);
 
@@ -1746,6 +2033,13 @@ function createUI(root) {
   U.dots = n => { dots.innerHTML = ''; dotEls = []; for (let i = 0; i < n; i++) dotEls.push(el('span', 'ram-dot', '', dots)); };
   U.dot = (i, state) => { const d = dotEls[i]; if (d) d.className = 'ram-dot' + (state ? ' ' + state : ''); };
   U.dotsAll = state => dotEls.forEach(d => { d.className = 'ram-dot' + (state ? ' ' + state : ''); });
+  // the patience bar drains toward the next tap's limit; null hides it
+  U.patience = f => {
+    if (f === null) { if (!pat.classList.contains('ram-hide')) pat.classList.add('ram-hide'); return; }
+    pat.classList.remove('ram-hide');
+    patBar.style.transform = `scaleX(${clamp(f, 0, 1).toFixed(3)})`;
+    pat.classList.toggle('low', f < 0.3);
+  };
   U.showBottom = v => bottom.classList.toggle('ram-hide', !v);
   U.showResult = function (sum, sessionBest, isBest) {
     q('.sc').textContent = fmt(sum.score);
@@ -1877,7 +2171,7 @@ window.plethoraBit = {
     const game = createGame((Date.now() ^ 0x5bd1e995) >>> 0);
     const scoreTrack = ctx.game && ctx.game.score ? ctx.game.score() : null;
     let sessionBest = 0, queue = [], lockedUntil = 0, attempt = 0, wash = 0, washTarget = 0, washColor = C.ink;
-    let calm = true;
+    let calm = true, patience = 0, waitFrom = 0;
     const subj = id => view.subjects[id];
 
     function play(id, speed) {
@@ -1891,8 +2185,10 @@ window.plethoraBit = {
         for (const id of SUBJECT_IDS) if (subj(id)) subj(id).reset();
         ui.setLevel(info.level);
         ui.dots(info.sequence.length);
-        ui.note(`<small>ROUND ${pad2(info.level)} &middot; ${info.sequence.length} ACTIONS</small>`);
         const tempo = info.tempo, R = rng(info.level * 977 + clock);
+        patience = tempo.patience; ui.patience(null);
+        ui.note(`<small>ROUND ${pad2(info.level)} &middot; ${info.sequence.length} ACTIONS` + (tempo.tag ? ` &middot; <b class="tag">NEW: ${tempo.tag}</b>` : '') + '</small>');
+        audio.setPhase('watch', info.level);
         let t = prev === STATES.ROUND_COMPLETE ? 500 : 1100;
         after(t - 450, () => ui.phase('WATCH CLOSELY'));
         info.sequence.forEach((id, i) => {
@@ -1902,9 +2198,10 @@ window.plethoraBit = {
         });
         after(t + tempo.lead - tempo.gap, () => game.beginPlayerTurn(clock));
       } else if (state === STATES.PLAYER_TURN) {
+        waitFrom = clock;
         if (!info.resumed) {
-          ui.dotsAll(''); ui.phase('YOUR TURN'); ui.note('<small>TAP THEM IN ORDER</small>');
-          haptic('light');
+          ui.dotsAll(''); ui.phase('YOUR TURN'); ui.note(patience ? `<small>TAP THEM IN ORDER &middot; ${(patience / 1000).toFixed(1)}s A TAP</small>` : '<small>TAP THEM IN ORDER</small>');
+          haptic('light'); audio.setPhase('play', game.level);
         }
         if (queue.length) tap(queue.shift(), true);
       } else if (state === STATES.ROUND_COMPLETE) {
@@ -1914,7 +2211,7 @@ window.plethoraBit = {
         ui.dotsAll('on');
         ui.setScore(info.score);
         if (scoreTrack) scoreTrack.set(info.score, { reason: 'round' });
-        audio.round(); haptic('success');
+        audio.round(); audio.setPhase('win', info.level); haptic('success'); ui.patience(null);
         try { ctx.platform.milestone('level_' + info.level, { score: info.score }); } catch (e) { }
         // the pond answers: rings across the water
         const W = L.W;
@@ -1932,20 +2229,23 @@ window.plethoraBit = {
       const res = game.input(id, clock);
       if (res.ignored) return;
       try { ctx.platform.interact({ type: 'tap', subject: id, correct: !!res.correct }); } catch (e) { }
+      ui.patience(null);
       if (res.correct) {
         const r = play(id, PLAYER_SPEED);
-        lockedUntil = clock + r.lock;
+        // a double lets the first action finish before the second begins
+        lockedUntil = clock + (game.sequence[res.index + 1] === id ? r.dur : r.lock);
         ui.dot(res.index, 'on'); audio.confirm(res.index); haptic('light');
-        after(r.lock, () => game.resolveFeedback());
-      } else {
-        const s = subj(id);
-        if (s) { s.fail(); const h = s.hits()[0]; view.ripple(h[0], Math.max(L.horizon + 10, h[1] + 20), 1.2); }
-        ui.dot(res.index, 'bad'); ui.phase('NOT QUITE'); ui.note('<small>IT WAS THIS ONE</small>');
-        audio.wrong(); haptic('error');
-        washColor = C.coralDark; washTarget = 0.16; after(260, () => { washTarget = 0; });
-        after(650, () => { const e = subj(res.expected); if (e) { e.hint(); play(res.expected, 1.2); } });
-        after(2300, () => game.finish());
-      }
+        after(lockedUntil - clock, () => game.resolveFeedback());
+      } else wrongTap(res);
+    }
+    function wrongTap(res) {
+      const s = res.id && subj(res.id);
+      if (s) { s.fail(); const h = s.hits()[0]; view.ripple(h[0], Math.max(L.horizon + 10, h[1] + 20), 1.2); }
+      ui.dot(res.index, 'bad'); ui.phase(res.timeout ? 'TOO SLOW' : 'NOT QUITE'); ui.note(res.timeout ? '<small>THIS ONE WAS NEXT</small>' : '<small>IT WAS THIS ONE</small>');
+      audio.wrong(); audio.setPhase('miss', game.level); haptic('error'); ui.patience(null);
+      washColor = C.coralDark; washTarget = 0.16; after(260, () => { washTarget = 0; });
+      after(650, () => { const e = subj(res.expected); if (e) { e.hint(); play(res.expected, 1.2); } });
+      after(2300, () => game.finish());
     }
 
     function finishRun(sum) {
@@ -1954,7 +2254,7 @@ window.plethoraBit = {
       sessionBest = Math.max(sessionBest, sum.score);
       ui.showBottom(false);
       ui.showResult(sum, sessionBest, isBest);
-      audio.over(isBest);
+      audio.over(isBest); audio.setPhase('over', sum.levelReached);
       try { ctx.platform.fail({ score: sum.score, level: sum.levelReached, longest: sum.longest }); } catch (e) { }
       // record the run, then show the board. Replay never waits on this.
       const owner = attempt;
@@ -2037,6 +2337,12 @@ window.plethoraBit = {
       wash = lerp(wash, washTarget, 1 - Math.exp(-dt / (washTarget > wash ? 60 : 380)));
       view.setWash(wash, washColor);
       ui.tick(dt);
+      // the patience limit: measured from the moment a tap could be made
+      if (patience && game.state === STATES.PLAYER_TURN && !queue.length && clock >= lockedUntil) {
+        const left = 1 - (clock - waitFrom) / patience;
+        if (left <= 0) { const res = game.timeout(); if (!res.ignored) wrongTap(res); }
+        else ui.patience(left);
+      }
       audio.tick(dt, calm);
       if (built) view.render();
     }
