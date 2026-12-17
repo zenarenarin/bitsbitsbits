@@ -1775,7 +1775,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
   const band = new THREE.Mesh(plane(1, 1), basic(tex(bandC), { opacity: 0, fog: false })); band.position.z = 0.65; scene.add(band);
   // the line it will reach: a faint warm seam in the water
   const edgeC = (() => { const [c, g] = mkCanvas(16, 256); const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, 'rgba(246,214,140,0)'); gr.addColorStop(0.5, 'rgba(246,214,140,0.9)'); gr.addColorStop(1, 'rgba(246,214,140,0)'); g.fillStyle = gr; g.fillRect(6, 0, 4, 256); return c; })();
-  const edge = new THREE.Mesh(plane(0.22, 1), basic(tex(edgeC), { opacity: 0, blending: ADD, fog: false })); edge.position.z = 0.66; scene.add(edge);
+  const reachLine = new THREE.Mesh(plane(0.22, 1), basic(tex(edgeC), { opacity: 0, blending: ADD, fog: false })); reachLine.position.z = 0.66; scene.add(reachLine);
   const tipGlow = new THREE.Sprite(spriteMat(glowWarm, { blending: ADD, opacity: 0 })); tipGlow.scale.setScalar(2.2); tipGlow.position.z = 0.72; scene.add(tipGlow);
   const streakT = tex(Art.streaks(), { repeat: true });
   const strikeT = tex(Art.streaks(), { repeat: true });
@@ -2062,12 +2062,12 @@ function createRenderer(THREE, canvas, ctx, sim) {
       band.position.set((edge + x0) / 2, camY, 0.65); band.scale.set(L * a.side, viewH * 1.1, 1);
       const bt = a.phase === 'telegraph' ? smooth(a.t / a.dur.telegraph) * 0.42 : a.phase === 'execute' || a.phase === 'hold' ? 0.42 : a.phase === 'recover' ? 0.42 * (1 - a.t / a.dur.recover) : 0.1 * (a.t / a.dur.anticipate);
       band.material.opacity = bt;
-      edge.position.set(x0, d.y, 0.66); edge.scale.y = viewH * 0.7;
-      edge.material.opacity = a.phase === 'recover' ? Math.max(0, 0.7 * (1 - a.t / a.dur.recover)) : a.phase === 'anticipate' ? 0.3 * (a.t / a.dur.anticipate) : 0.55 + 0.25 * Math.sin(time * 14);
+      reachLine.position.set(x0, d.y, 0.66); reachLine.scale.y = viewH * 0.7;
+      reachLine.material.opacity = a.phase === 'recover' ? Math.max(0, 0.7 * (1 - a.t / a.dur.recover)) : a.phase === 'anticipate' ? 0.3 * (a.t / a.dur.anticipate) : 0.55 + 0.25 * Math.sin(time * 14);
       tipGlow.position.set(a.front + a.side * 0.5, d.y, 0.72); tipGlow.material.opacity = 0.55;
     } else {
       tendril.visible = false; band.material.opacity = Math.max(0, band.material.opacity - dt * 3);
-      edge.material.opacity = Math.max(0, edge.material.opacity - dt * 3); tipGlow.material.opacity = Math.max(0, tipGlow.material.opacity - dt * 3);
+      reachLine.material.opacity = Math.max(0, reachLine.material.opacity - dt * 3); tipGlow.material.opacity = Math.max(0, tipGlow.material.opacity - dt * 3);
     }
     if (a && a.type === 'lunge' && (a.phase === 'telegraph' || a.phase === 'execute') && a.targetX != null) {
       const top = d.y + 2.2, bot = m.y;
