@@ -1,12 +1,9 @@
-// Every death of the skilled bot, with the events of its last seconds.
+// Print the situation at each death for an archetype: node dev/deaths.js <arch> [n]
 const G = require('./simload');
-const src = require('fs').readFileSync(__dirname + '/bots.js', 'utf8');
-const arch = process.argv[2] || 'skilled';
-for (let i = 0; i < (+process.argv[3] || 150); i++) {
-  const lines = [];
-  const log = console.log; console.log = (...a) => lines.push(a.join(' '));
-  const play = new Function('require', '__dirname', 'process', src.replace(/if \(process\.argv\[3\]\)[\s\S]*$/, 'return play;'))(require, __dirname, { argv: [] });
-  const r = play(arch, 1000 + i, true);
-  console.log = log;
-  if (r.state === G.GS.CAUGHT) { console.log('== seed', 1000 + i); console.log(lines.filter(l => !/^\d+\.\d+ {2}y/.test(l)).slice(-9).join('\n')); }
+const { play } = require('./bots');
+const arch = process.argv[2] || 'survivor', n = +process.argv[3] || 20;
+const orig = G.createSim;
+for (let i = 0; i < n; i++) {
+  const r = play(arch, 1000 + i);
+  console.log(arch, 1000 + i, r.cause, 'depth', r.depth.toFixed(0), 't', r.t.toFixed(1), 'pockets', r.run.pockets, 'missed', r.run.missed);
 }

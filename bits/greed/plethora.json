@@ -3,30 +3,89 @@
   "runtime": "plethora-bit@2",
   "entry": "main.js",
   "title": "GREED",
-  "description": "Take what you can. Leave before it notices. Hold to dive into an abyss of pearls, relics and abyssal objects while something enormous wakes beneath you. Let go to escape: steer past its sweeps, lunges and currents with everything you carry. Reach the exit to bank it. Get caught and you lose it all.",
-  "tags": ["arcade", "survival", "risk", "underwater", "3d", "one-touch"],
-  "permissions": ["haptics", "audio", "backgroundMusic", "storage"],
-  "dependencies": ["three@0.164.1"],
+  "description": "An endless descent. Drag to steer a diver down through an abyss of pearls, relics and abyssal objects. Breathe from luminous air pockets before your tank runs dry, slip between lethal jellyfish, and read the predator that stalks you from below: its lunges, sweeps and suction can all be dodged. The more you take, the closer it comes.",
+  "tags": [
+    "arcade",
+    "endless",
+    "survival",
+    "risk",
+    "underwater",
+    "3d"
+  ],
+  "permissions": [
+    "haptics",
+    "audio",
+    "backgroundMusic",
+    "storage"
+  ],
+  "dependencies": [
+    "three@0.164.1"
+  ],
   "display": "fullscreen",
-  "onboarding": { "kind": "immersive", "version": 1 },
+  "onboarding": {
+    "kind": "immersive",
+    "version": 1
+  },
   "memory": {
     "records": {
       "haul": {
-        "label": "Best Haul",
+        "label": "Best Haul (classic)",
         "valueType": "number",
         "order": "desc",
         "format": "integer",
-        "periods": ["daily", "weekly", "all_time"],
-        "scopes": ["following", "global"],
+        "periods": [
+          "daily",
+          "weekly",
+          "all_time"
+        ],
+        "scopes": [
+          "following",
+          "global"
+        ],
         "dedupe": "best_per_user"
       },
       "daily_haul": {
+        "label": "Today's Abyss (classic)",
+        "valueType": "number",
+        "order": "desc",
+        "format": "integer",
+        "periods": [
+          "daily"
+        ],
+        "scopes": [
+          "following",
+          "global"
+        ],
+        "dedupe": "best_per_user"
+      },
+      "score": {
+        "label": "Best Score",
+        "valueType": "number",
+        "order": "desc",
+        "format": "integer",
+        "periods": [
+          "daily",
+          "weekly",
+          "all_time"
+        ],
+        "scopes": [
+          "following",
+          "global"
+        ],
+        "dedupe": "best_per_user"
+      },
+      "daily_score": {
         "label": "Today's Abyss",
         "valueType": "number",
         "order": "desc",
         "format": "integer",
-        "periods": ["daily"],
-        "scopes": ["following", "global"],
+        "periods": [
+          "daily"
+        ],
+        "scopes": [
+          "following",
+          "global"
+        ],
         "dedupe": "best_per_user"
       }
     }

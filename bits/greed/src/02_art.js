@@ -188,22 +188,43 @@ Art.abyssal = function (v) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   return c;
 };
-Art.jelly = function () {
-  const S = 128, [c, g] = mkCanvas(S, S), h = S / 2;
-  const gr = g.createRadialGradient(h, 44, 4, h, 50, 34);
-  gr.addColorStop(0, 'rgba(210,245,255,0.95)'); gr.addColorStop(0.6, 'rgba(120,190,220,0.55)'); gr.addColorStop(1, 'rgba(80,140,180,0)');
+// jellyfish: the bell and the tentacles are separate so the tentacles can move.
+// Drawn to the hitbox in JELLY (01_sim.js): bell 0.5 wide, tentacles hang to -0.42.
+Art.jellyBell = function () {
+  const W = 128, H = 96, [c, g] = mkCanvas(W, H), h = W / 2;
+  const gr = g.createRadialGradient(h, 40, 4, h, 48, 46);
+  gr.addColorStop(0, 'rgba(228,248,250,0.98)'); gr.addColorStop(0.55, 'rgba(140,200,214,0.7)'); gr.addColorStop(1, 'rgba(80,140,170,0.1)');
   g.fillStyle = gr;
-  g.beginPath(); g.moveTo(h - 30, 58); g.bezierCurveTo(h - 30, 20, h + 30, 20, h + 30, 58); g.quadraticCurveTo(h, 50, h - 30, 58); g.fill();
-  g.strokeStyle = 'rgba(160,220,240,0.6)'; g.lineWidth = 2;
-  for (let i = 0; i < 6; i++) { const x = h - 22 + i * 9; g.beginPath(); g.moveTo(x, 56); g.bezierCurveTo(x - 6, 76, x + 6, 92, x - 2, 120); g.stroke(); }
+  g.beginPath(); g.moveTo(h - 40, 70); g.bezierCurveTo(h - 42, 14, h + 42, 14, h + 40, 70);
+  for (let i = 0; i <= 8; i++) { const x = h + 40 - i * 10; g.quadraticCurveTo(x - 5, 78, x - 10, 70); }
+  g.fill();
+  // a bright rim so the bell reads against any water
+  g.strokeStyle = 'rgba(236,250,252,0.95)'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(h - 40, 70); g.bezierCurveTo(h - 42, 14, h + 42, 14, h + 40, 70); g.stroke();
+  // inner organs, faint
+  g.strokeStyle = 'rgba(250,250,230,0.5)'; g.lineWidth = 2;
+  for (let i = -1; i <= 1; i++) { g.beginPath(); g.arc(h + i * 12, 50, 7, Math.PI, 0); g.stroke(); }
   return c;
 };
-Art.debris = function () {
-  const S = 96, [c, g] = mkCanvas(S, S);
-  Art.blobPath(g, S / 2, S / 2, 36, 30, 0.22, 77, 20);
-  g.fillStyle = '#1a2530'; g.fill();
-  Art.strokes(g, S, S, 12, '#3c4f58', 0.5, -0.5, 30, 4);
-  Art.grain(g, S, S, 300, 0.4);
+Art.jellyTent = function () {
+  const W = 64, H = 128, [c, g] = mkCanvas(W, H), r = makeRng(31);
+  g.lineCap = 'round';
+  for (let i = 0; i < 7; i++) {
+    const x = 10 + i * 7.3, a = 0.6 + r() * 0.35;
+    const gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, `rgba(190,232,240,${a})`); gr.addColorStop(1, 'rgba(150,210,230,0.05)');
+    g.strokeStyle = gr; g.lineWidth = i % 3 === 1 ? 3.6 : 2.2;
+    g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x - 5, H * 0.3, x + 5, H * 0.6, x + (r() - 0.5) * 8, H * (0.8 + r() * 0.2)); g.stroke();
+  }
+  return c;
+};
+// a luminous air bubble (distinct from the diver's thin exhaust rings)
+Art.airBubble = function () {
+  const S = 64, [c, g] = mkCanvas(S, S), h = S / 2;
+  const gr = g.createRadialGradient(h - 6, h - 6, 2, h, h, h - 4);
+  gr.addColorStop(0, 'rgba(255,252,232,0.95)'); gr.addColorStop(0.45, 'rgba(240,236,200,0.32)'); gr.addColorStop(0.85, 'rgba(245,238,196,0.55)'); gr.addColorStop(1, 'rgba(245,238,196,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(h, h, h - 4, 0, TAU); g.fill();
+  g.strokeStyle = 'rgba(255,250,225,0.8)'; g.lineWidth = 2; g.beginPath(); g.arc(h, h, h - 7, 0, TAU); g.stroke();
   return c;
 };
 
@@ -349,26 +370,17 @@ Art.streaks = function () {
   return c;
 };
 
-// --- the surface: a dock with a rail and the EXIT sign ------------------------
+// --- the surface: a dock and a single crooked sign pointing down -------------
 Art.sign = function (font) {
   const W = 512, H = 512, [c, g] = mkCanvas(W, H);
   g.fillStyle = '#0a0f17';
   g.fillRect(232, 70, 22, 442);  // post
-  // upper board: EXIT, an arrow pointing up and out
-  g.save(); g.translate(250, 150); g.rotate(-0.08);
-  g.beginPath(); g.moveTo(-200, -46); g.lineTo(150, -46); g.lineTo(200, 0); g.lineTo(150, 46); g.lineTo(-200, 46); g.closePath();
+  g.save(); g.translate(250, 190); g.rotate(0.12);
+  g.beginPath(); g.moveTo(-160, -50); g.lineTo(180, -50); g.lineTo(180, 50); g.lineTo(-160, 50); g.lineTo(-210, 0); g.closePath();
   g.fillStyle = '#131b26'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#2a3440'; g.stroke();
-  g.font = `400 80px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.shadowColor = 'rgba(255,214,110,0.95)'; g.shadowBlur = 26;
-  g.fillStyle = '#f6d57a'; g.fillText('EXIT', -18, 4);
-  g.restore();
-  // lower board: DEEPER, dim and crooked, pointing down
-  g.save(); g.translate(250, 300); g.rotate(0.16);
-  g.beginPath(); g.moveTo(-150, -36); g.lineTo(170, -36); g.lineTo(170, 36); g.lineTo(-150, 36); g.lineTo(-196, 0); g.closePath();
-  g.fillStyle = '#10161f'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#222b36'; g.stroke();
-  g.font = `400 58px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.shadowColor = 'rgba(255,190,90,0.5)'; g.shadowBlur = 10;
-  g.fillStyle = 'rgba(214,160,74,0.55)'; g.fillText('DEEPER', 10, 4);
+  g.font = `400 82px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.shadowColor = 'rgba(255,214,110,0.9)'; g.shadowBlur = 22;
+  g.fillStyle = '#f2d27c'; g.fillText('DEEPER', 14, 5);
   g.restore();
   Art.grain(g, W, H, 4000, 0.3);
   return c;

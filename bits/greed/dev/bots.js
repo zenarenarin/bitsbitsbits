@@ -1,106 +1,146 @@
-// Archetype playtest bots driving the real simulation. node dev/bots.js [runs]
+// Archetype playtests for the endless descent, driving the real simulation.
+// node dev/bots.js [runs]            summary table per archetype
+// node dev/bots.js 1 <arch> <seed>   trace one run
 const G = require('./simload');
-const { createSim, CFG, GS, CS, clamp } = G;
-const RUNS = +process.argv[2] || 200;
+const { createSim, CFG, GS, MS, JELLY, clamp, sign } = G;
+const RUNS = +process.argv[2] || 120;
+const MAXT = 600;
 
+// rd: reaction time; wrong: chance to misread an attack; greed: treasure appetite (0..1)
+// air: oxygen % below which it goes for a pocket; skip: pockets it ignores on purpose
 const ARCH = {
-  conservative: { rd: 0.2, wrong: 0.05, release: (s) => -s.diver.y > 24 || s.run.collected >= 4 },
-  moderate: { rd: 0.22, wrong: 0.08, release: (s, b) => -s.diver.y > 62 || (s.creature.state >= CS.AWAKE && (b.huntT += 1 / 60) > 2) },
-  greedy: { rd: 0.2, wrong: 0.08, release: (s, b) => (s.creature.state >= CS.HUNTING && (b.huntT += 1 / 60) > 1.2) || -s.diver.y > 125 },
-  aggressive: { rd: 0.2, wrong: 0.1, seekAbyssal: true, release: (s) => s.run.count.abyssal >= 1 || -s.diver.y > 142 },
-  skilled: { rd: 0.12, wrong: 0.0, release: (s, b) => (s.creature.state >= CS.HUNTING && (b.huntT += 1 / 60) > 1.5) || -s.diver.y > 125 },
-  greedyNovice: { rd: 0.5, wrong: 0.25, release: (s, b) => (s.creature.state >= CS.HUNTING && (b.huntT += 1 / 60) > 1.2) || -s.diver.y > 125 },
-  unskilled: { rd: 0.55, wrong: 0.3, release: (s, b) => -s.diver.y > 62 || (s.creature.state >= CS.AWAKE && (b.huntT += 1 / 60) > 2) }
+  survivor:     { rd: 0.15, wrong: 0.03, greed: 0, air: 101 },
+  greedy:       { rd: 0.18, wrong: 0.06, greed: 1, air: 45 },
+  skilled:      { rd: 0.12, wrong: 0.0, greed: 0.7, air: 80 },
+  novice:       { rd: 0.35, wrong: 0.22, greed: 0.6, air: 60 },
+  missFirst:    { rd: 0.15, wrong: 0.03, greed: 0.3, air: 101, skip: [1] },
+  missTwo:      { rd: 0.15, wrong: 0.03, greed: 0.3, air: 101, skip: [1, 2] },
+  lastGasp:     { rd: 0.15, wrong: 0.03, greed: 0.3, air: 6 },
+  farmer:       { rd: 0.15, wrong: 0.03, greed: 1, air: 101, farm: true }
 };
 
-function rockAhead(s, x, dir, range) {
-  const d = s.diver;
-  for (const b of s.world.rocks) {
-    const dy = (b.y - d.y) * dir;
-    if (dy < 0 || dy > range) continue;
-    if (Math.abs(b.x - x) < b.r + 0.5) return b;
-  }
-  return null;
-}
-function freeX(s, pref, dir) {
-  // nearest x to pref with no rock ahead
-  for (let k = 0; k <= 46; k++) {
-    for (const sg of [1, -1]) {
-      const x = clamp(pref + sg * k * 0.2, -CFG.HALF_W, CFG.HALF_W);
-      if (!rockAhead(s, x, dir, 3.2)) return x;
+// The policy is self-contained (only s, A, rng and G = {CFG, JELLY, clamp}) so dev/record.js can
+// run the very same bot inside the page.
+function makeBot(s, A, rng, G) {
+  const { CFG, JELLY, clamp } = G;
+  const b = { seenAttack: null, decided: null, wrongPick: false, pocketsSeen: new Set(), skipIds: new Set(), lastDecide: -1, want: 0, breaths: 0, lastBreathId: null, farmIds: new Set(), wanderX: 0 };
+  const jp = {};
+  const W = () => s.world;
+  function jellyRisk(x, d) {
+    // straight-line approach to x; does any jelly or rock meet the diver on the way?
+    const v = Math.max(1, -d.vy || CFG.FALL.v0), vl = CFG.STEER.maxV * 0.7;
+    let risk = 0;
+    for (const j of W().jellies) {
+      const dy = d.y - j.y0; if (dy < -1.5 || dy > 10) continue;
+      for (let k = -6; k <= 6; k++) {
+        const tt = Math.max(0, dy / v + k * 0.06);
+        const px = d.x + clamp(x - d.x, -vl * tt, vl * tt), yy = d.y - v * tt;
+        const p = s.jellyPosAt(j, s.t + tt, jp);
+        const by = p.y + JELLY.bellDy * j.s, ty = clamp(yy, p.y + JELLY.tentBot * j.s, p.y + JELLY.tentTop * j.s);
+        const dist = Math.min(Math.hypot(px - p.x, yy - by) - JELLY.bellR * j.s, Math.hypot(px - p.x, yy - ty) - JELLY.tentR * j.s) - CFG.DIVER_R;
+        if (dist < 0.4) risk += 10 + (0.4 - dist) * 20;
+      }
     }
+    for (const b of W().rocks) {
+      const dy = d.y - b.y; if (dy < -1 || dy > 6) continue;
+      const tt = dy / v, px = d.x + clamp(x - d.x, -vl * tt, vl * tt);
+      if (Math.abs(px - b.x) < b.r + CFG.DIVER_R + 0.15) risk += 4;
+    }
+    return risk;
   }
-  return pref;
+  function decide() {
+    const d = s.diver, m = s.mon, a = m.attack;
+    // 1. answer the predator
+    if (a && a.phase !== 'recover') {
+      if (a !== b.seenAttack) { b.seenAttack = a; b.wrongPick = rng() < A.wrong; b.decided = null; }
+      const R = CFG.DIVER_R;
+      if (a.type === 'lunge') {
+        if (b.decided == null || (a.phase === 'telegraph' && !b.lockedFor) || b.lockedFor !== a && a.phase === 'telegraph') {
+          if (a.phase === 'telegraph') b.lockedFor = a;
+          const off = CFG.M.jaw + R + 0.6;
+          const L = a.targetX - off, Rr = a.targetX + off;
+          const cands = [L, Rr].map(x => clamp(x, -CFG.HALF_W, CFG.HALF_W)).filter(x => Math.abs(x - a.targetX) >= off - 0.25).sort((p, q) => (Math.abs(p - d.x) + 3 * jellyRisk(p, d)) - (Math.abs(q - d.x) + 3 * jellyRisk(q, d)));
+          b.decided = b.wrongPick ? d.x : (cands[0] != null ? cands[0] : d.x);
+        }
+        return b.decided;
+      }
+      if (a.type === 'sweep') return b.wrongPick ? d.x : clamp(a.reach - a.side * (R + 1.2), -CFG.HALF_W, CFG.HALF_W);
+      if (a.type === 'suction') {
+        const off = CFG.M.suckHalf + R + 1.6;
+        const opts = [a.cx - off, a.cx + off].filter(x => Math.abs(x) < CFG.HALF_W);
+        opts.sort((p, q) => Math.abs(p - d.x) - Math.abs(q - d.x));
+        return b.wrongPick ? d.x : (opts[0] != null ? opts[0] - s.diver.nudge * 0 : d.x);
+      }
+    }
+    // 2. air
+    const pockets = W().pockets.filter(p => !p.used && !p.missed && p.y < d.y + 0.3 && d.y - p.y < 30).sort((p, q) => q.y - p.y);
+    for (const p of pockets) if (!b.pocketsSeen.has(p.id)) { b.pocketsSeen.add(p.id); if (A.skip && A.skip.includes(b.pocketsSeen.size)) b.skipIds.add(p.id); }
+    const pk = pockets.find(p => !b.skipIds.has(p.id));
+    if (pk && (s.o2 < A.air || (A.air > 100))) return pk.x + pk.drift;
+    // 3. treasure
+    if (A.greed > 0) {
+      let best = null, bv = 0;
+      for (const tr of W().treasures) {
+        if (tr.taken) continue;
+        const dy = d.y - tr.y; if (dy < 0.4 || dy > 12) continue;
+        const reachable = Math.abs(tr.x - d.x) < dy / 3.6 * CFG.STEER.maxV * 0.6;
+        if (!reachable) continue;
+        const v = tr.value / (1 + dy * 0.15) * (A.greed + (tr.type === 'abyssal' ? A.greed : 0));
+        if (v > bv) { bv = v; best = tr; }
+      }
+      if (best) return best.x;
+    }
+    return d.x;
+  }
+  const bot = function (t) {
+    if (t - b.lastDecide >= A.rd) { b.lastDecide = t; b.want = decide(); }
+    // jelly avoidance on top of the goal: nearest safe line to the wanted x
+    const d = s.diver;
+    let tx = b.want, bestC = Infinity;
+    const busy = s.mon.attack && s.mon.attack.phase !== 'recover';
+    for (let k = busy ? -4 : -22; k <= (busy ? 4 : 22); k++) {
+      const x = clamp(b.want + k * 0.2, -CFG.HALF_W, CFG.HALF_W);
+      const c = Math.abs(k) * 0.2 + jellyRisk(x, d);
+      if (c < bestC) { bestC = c; tx = x; }
+    }
+    return tx;
+  };
+  bot.state = b;
+  return bot;
 }
 
 function play(arch, seed, trace) {
-  const A = ARCH[arch], s = createSim(), rng = G.makeRng(seed * 7 + 1);
-  s.reset(seed);
-  const b = { types: {}, huntT: 0, seen: null, decided: null, wrongPick: false };
-  s.begin();
+  const A = ARCH[arch], s = createSim(), rng = G.makeRng(seed * 7 + 3);
+  s.reset(seed); s.start();
+  const bot = makeBot(s, A, rng, G), b = bot.state;
   let t = 0;
-  const log = { firstAttackT: null };
-  while (t < 120) {
-    const d = s.diver, c = s.creature;
-    if (s.isDiving() && A.release(s, b)) s.release();
-    let tx = d.x;
-    if (s.isDiving()) {
-      // seek treasure below
-      let best = null, bv = -1;
-      for (const tr of s.world.treasures) {
-        if (tr.taken) continue;
-        const dy = d.y - tr.y;
-        if (dy < 0.5 || dy > 14) continue;
-        if (Math.abs(tr.x - d.x) > dy * 1.0 + 0.5) continue;
-        const v = tr.value * (A.seekAbyssal && tr.type === 'abyssal' ? 5 : 1) / (1 + dy * 0.1);
-        if (v > bv) { bv = v; best = tr; }
-      }
-      tx = best ? best.x : d.x * 0.98;
-      for (const j of s.world.jellies) { const jx = s.jellyPos(j); if (d.y - j.y > 0 && d.y - j.y < 3 && Math.abs(jx - tx) < 1.2) tx = jx + (tx > jx ? 1.6 : -1.6); }
-      tx = freeX(s, tx, -1);
+  while (t < MAXT && s.state === GS.PLAYING) {
+    const d = s.diver;
+    s.steer(bot(t) - d.nudge);
+    s.step(1 / 60); t += 1 / 60;
+    for (const e of s.drain()) {
+      if (e.type === 'breath') { b.breaths++; }
+      if (trace && !['collect', 'state'].includes(e.type)) console.log(t.toFixed(2), 'y', d.y.toFixed(1), 'o2', s.o2.toFixed(0), e.type, e.kind || e.cause || e.to || '', e.phase || '', e.margin != null ? e.margin.toFixed(2) : '');
     }
-    if (s.isDiving() || s.state === GS.ASCENDING) {
-      if (s.state === GS.ASCENDING) tx = d.x * 0.9;
-      const a = c.attack;
-      if (a && a !== b.seen) { b.seen = a; b.t0 = s.t; b.wrongPick = rng() < A.wrong; b.decided = null; }
-      if (a && s.t - b.t0 > A.rd && (a.phase === 'anticipate' || a.phase === 'telegraph' || a.phase === 'execute' || a.phase === 'hold')) {
-        if (a.type === 'lunge' && a.targetX != null) {
-          if (b.decided == null) {
-            const L = a.targetX - CFG.JAW_HALF - 1.0, R = a.targetX + CFG.JAW_HALF + 1.0;
-            let side = (Math.abs(L - d.x) < Math.abs(R - d.x)) ? -1 : 1;
-            if (L < -CFG.HALF_W) side = 1; if (R > CFG.HALF_W) side = -1;
-            b.decided = b.wrongPick ? d.x : side > 0 ? R : L; // a misread: freezes in place
-          }
-          tx = b.decided;
-        } else if (a.type === 'sweep') tx = b.wrongPick ? a.side * 3 : a.reach - a.side * 1.6;
-        else if (a.type === 'current') tx = b.wrongPick ? d.x : -a.dir * 2.0;
-      }
-      for (const db of s.debris) if (Math.abs(db.x - tx) < 1.2 && db.y > d.y) tx = db.x + (tx >= db.x ? 1.5 : -1.5);
-      for (const j of s.world.jellies) { const jx = s.jellyPos(j); if (j.y - d.y > 0 && j.y - d.y < 3.5 && Math.abs(jx - tx) < 1.2) tx = jx + (tx > jx ? 1.6 : -1.6); }
-      if (!(a && a.type === 'lunge' && a.phase !== 'recover')) tx = freeX(s, tx, s.isDiving() ? -1 : 1);
-    }
-    s.steer(tx);
-    s.step(1 / 60);
-    for (const e of s.events) if (e.type === 'attack' && e.phase === 'anticipate') b.types[e.kind] = (b.types[e.kind] || 0) + 1;
-    for (const e of s.drain()) { if (trace && e.type !== "collect") console.log(t.toFixed(2), s.state, "y", d.y.toFixed(1), "gap", (d.y - c.y).toFixed(1), "P", s.run.profile.toFixed(2), "h", s.heaviness().toFixed(2), e.type, e.kind || "", e.phase || "", e.to != null ? e.to : ""); }
-    if (trace && s.state === GS.ASCENDING && Math.round(t * 60) % 30 === 0) console.log(t.toFixed(2), "  y", d.y.toFixed(1), "gap", (d.y - c.y).toFixed(1), "cvy", c.vy.toFixed(1), "dvy", d.vy.toFixed(1), c.attack ? c.attack.type + ":" + c.attack.phase : "", "next", c.nextAttack.toFixed(2));
-    t += 1 / 60;
-    if (s.state === GS.ESCAPED || s.state === GS.CAUGHT) break;
   }
-  return { where: { x: +s.diver.x.toFixed(2), y: +s.diver.y.toFixed(2), rocks: s.world.rocks.filter(q => Math.abs(q.y - s.diver.y) < 3).map(q => [+q.x.toFixed(2), +q.y.toFixed(2), +q.r.toFixed(2)]) }, types: b.types, state: s.state, run: s.run, depth: s.diver.maxDepth, t: s.runT, caughtAsc: s.state === GS.CAUGHT && s.run.escapeT > 0, log };
+  if (trace) { const d = s.diver; console.log('DIVER', d.x.toFixed(2), d.y.toFixed(2), 'want', b.want.toFixed(2), 'mon', s.mon.x.toFixed(2), s.mon.y.toFixed(2), s.mon.attack ? JSON.stringify({ t: s.mon.attack.type, ph: s.mon.attack.phase, tx: s.mon.attack.targetX }) : ''); for (const j of s.world.jellies) { const p = s.jellyPos(j); if (Math.abs(p.y - d.y) < 3) console.log('JELLY', p.x.toFixed(2), p.y.toFixed(2), 's', j.s.toFixed(2), 'x0', j.x0.toFixed(2), 'amp', j.ampX.toFixed(2), 'fx', j.fx.toFixed(2), 'cross', j.cross, 'push', j.push.toFixed(2)); } }
+  return { arch, seed, t: s.runT, cause: s.run.cause || 'timeout', run: s.run, depth: s.run.depthM, score: s.run.score };
 }
+module.exports = { play, ARCH, makeBot };
 
-if (process.argv[3]) { play(process.argv[3], +process.argv[4] || 1000, true); process.exit(0); }
-const rows = [];
-for (const arch of Object.keys(ARCH)) {
-  const acc = { lunge: 0, sweep: 0, current: 0, n: 0, esc: 0, haul: 0, banked: 0, lost: 0, escT: 0, runT: 0, att: 0, dodge: 0, hit: 0, depth: 0, caughtDesc: 0, stuck: 0 };
-  for (let i = 0; i < RUNS; i++) {
-    const r = play(arch, 1000 + i);
-    for (const k of ['lunge','sweep','current']) acc[k] += r.types[k] || 0;
-    acc.n++; acc.haul += r.run.haul; acc.runT += r.t; acc.depth += r.depth; acc.att += r.run.attacks; acc.dodge += r.run.dodges; acc.hit += r.run.hits; acc.escT += r.run.escapeT;
-    if (r.state === GS.ESCAPED) { acc.esc++; acc.banked += r.run.haul; } else if (r.state === GS.CAUGHT) { acc.lost += r.run.haul; if (!r.caughtAsc) acc.caughtDesc++; } else acc.stuck++;
+if (require.main === module) {
+  if (process.argv[3]) { const r = play(process.argv[3], +process.argv[4] || 1, true); console.log(r.cause, 'depth', r.depth.toFixed(0), 'score', r.score, 't', r.t.toFixed(1)); process.exit(0); }
+  const rows = [];
+  for (const arch of Object.keys(ARCH)) {
+    const acc = { n: 0, t: 0, depth: 0, score: 0, treasure: 0, pockets: 0, missed: 0, jelly: 0, monster: 0, oxygen: 0, timeout: 0, attacks: 0, dodges: 0, near: 0, grace: 0, depths: [] };
+    for (let i = 0; i < RUNS; i++) {
+      const r = play(arch, 1000 + i);
+      acc.n++; acc.t += r.t; acc.depth += r.depth; acc.score += r.score; acc.treasure += r.run.collected; acc.pockets += r.run.pockets; acc.missed += r.run.missed;
+      acc[r.cause]++; acc.attacks += r.run.attacks; acc.dodges += r.run.dodges; acc.near += r.run.nearMisses; acc.grace += r.run.graceUsed; acc.depths.push(r.depth);
+    }
+    const f = v => (v / acc.n).toFixed(1);
+    acc.depths.sort((a, b) => a - b);
+    rows.push({ arch, runS: f(acc.t), depthM: f(acc.depth), medDepth: acc.depths[acc.n >> 1].toFixed(0), score: f(acc.score), items: f(acc.treasure), air: f(acc.pockets), missed: f(acc.missed), graceSaves: acc.grace, jelly: acc.jelly, monster: acc.monster, oxygen: acc.oxygen, timeout: acc.timeout, attacks: f(acc.attacks), dodged: f(acc.dodges), near: f(acc.near) });
   }
-  const f = v => (v / acc.n).toFixed(1);
-  rows.push({ arch, escape: (100 * acc.esc / acc.n).toFixed(0) + '%', haul: f(acc.haul), bankedPerRun: f(acc.banked), depthM: (acc.depth / acc.n * CFG.M_PER_U).toFixed(0), runS: f(acc.runT), escapeS: f(acc.escT), attacks: f(acc.att), dodges: f(acc.dodge), hits: f(acc.hit), L_S_C: [acc.lunge, acc.sweep, acc.current].map(v => (v / acc.n).toFixed(1)).join('/'), caughtDiving: acc.caughtDesc, timeouts: acc.stuck });
+  console.table(rows);
 }
-console.table(rows);
