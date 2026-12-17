@@ -1919,7 +1919,7 @@ window.plethoraBit = {
 
     // ---- run setup ---------------------------------------------------------------
     let mode = 'free', attempt = 0;
-    const seedFor = m => (m === 'daily' ? dailySeed() : (Math.random() * 4294967296) >>> 0);
+    const seedFor = m => (window.__GREED_DEV && window.__GREED_SEEDS && window.__GREED_SEEDS.length ? window.__GREED_SEEDS.shift() : m === 'daily' ? dailySeed() : (Math.random() * 4294967296) >>> 0);
     function newRun() {
       sim.reset(seedFor(mode), mode);
       R.buildWorld(sim.world);
