@@ -149,6 +149,24 @@ function createAudio(enabled) {
     master.gain.linearRampToValueAtTime(0.0, t + after + 0.4);
     master.gain.linearRampToValueAtTime(A.muted ? 0 : 0.7, t + after + 0.4 + len);
   }
+  // the cycle: letting go and kicking for the air, the haul made safe, a new pocket below
+  A.escape = () => { noise(0.5, 'bandpass', 600, 1, 0.1, 1800, 0, 0.4, 0, 0.05); tone(196, 0.35, 'sine', 0.05, 330, 0, 0.5); };
+  A.bank = big => {
+    [392, 494, 587, 784].forEach((f, i) => tone(f, 0.9, 'triangle', 0.06 - i * 0.008, f, i * 0.07, 0.7));
+    if (big) tone(98, 1.4, 'sine', 0.08, 98, 0.1, 0.8, 0, 0.1);
+    noise(0.8, 'bandpass', 500, 1.2, 0.08, 1500, 0.05, 0.5, 0, 0.2);
+  };
+  A.checkpoint = () => { tone(147, 1.2, 'sine', 0.04, 110, 0, 0.9, 0, 0.3); noise(1.0, 'lowpass', 700, 1, 0.05, 200, 0, 0.7, 0, 0.3); };
+  // an ordinary jellyfish: a sharp electric sting that leaves you dazed
+  A.shock = pan => {
+    tone(1800, 0.22, 'square', 0.045, 400, 0, 0.3, pan); noise(0.3, 'highpass', 3000, 0.8, 0.12, 0, 0, 0.2, pan);
+    tone(90, 0.35, 'sawtooth', 0.06, 60, 0.03, 0.3);
+    for (let i = 0; i < 4; i++) tone(2600 + Math.random() * 800, 0.05, 'square', 0.015, 1200, 0.06 + i * 0.07, 0.2, pan);
+  };
+  A.stealTele = pan => { noise(0.9, 'bandpass', 700, 2, 0.07, 1500, 0, 0.6, pan, 0.4); tone(330, 0.8, 'triangle', 0.02, 220, 0, 0.6, pan, 0.4); };
+  A.stealGo = pan => { noise(0.25, 'bandpass', 1800, 1, 0.14, 500, 0, 0.3, pan); };
+  A.stolen = pan => { [784, 659, 523, 392].forEach((f, i) => tone(f, 0.25, 'triangle', 0.05, f * 0.97, i * 0.06, 0.5, pan)); };
+  A.turnBack = () => { tone(440, 0.18, 'sine', 0.05, 440, 0, 0.4); tone(440, 0.18, 'sine', 0.05, 440, 0.26, 0.4); };
   A.start = () => { noise(0.7, 'lowpass', 1400, 0.8, 0.08, 300, 0, 0.6); tone(220, 0.4, 'sine', 0.03, 180, 0, 0.6); };
   return A;
 }

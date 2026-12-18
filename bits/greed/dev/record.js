@@ -1,15 +1,18 @@
-// Record full endless runs to video on a virtual clock (smooth regardless of render speed).
-// node dev/record.js <out.mp4> [seed1] [seed2]
+// Record full runs to video on a virtual clock (smooth regardless of render speed).
+// node dev/record.js <out.mp4> [seed1] [seed2]       SHOTS=<dir> also saves a PNG at the first
+// occurrence of each kind of moment (attack telegraphs, steal, shock, escape, bank, ...).
 // The playtest bot from dev/bots.js plays inside the page through the real input path:
-// one finger, relative drag. A marker shows the finger.
+// hold to dive, let go to escape, one finger dragging relative to where it landed.
+// A marker shows the finger.
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path'), { spawn } = require('child_process');
 const { makeBot, ARCH } = require('./bots');
 const root = path.join(__dirname, '..');
 const out = process.argv[2] || '/tmp/greed.mp4';
 const seeds = [+(process.argv[3] || 1003), +(process.argv[4] || 1001)];
-const FPS = 30, W = 402, H = 874, DPR = 2;
-const RUNS = (process.env.RUNS || 'skilled:70,greedy:50').split(',').map(r => r.split(':'));
+const FPS = 30, W = 402, H = 874, DPR = +(process.env.DPR || 2);
+const RUNS = (process.env.RUNS || 'skilled:90,novice:60').split(',').map(r => r.split(':'));
+const SHOTS = process.env.SHOTS; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const types = { '.js': 'text/javascript', '.html': 'text/html', '.ttf': 'font/ttf' };
 const srv = http.createServer((q, r) => { const f = path.join(root, decodeURIComponent(q.url.split('?')[0])); fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d); }); }).listen(0);
 
@@ -18,7 +21,10 @@ const POLICY = `(() => {
   const ARCH = ${JSON.stringify(ARCH)};
   const B = window.__bot = {};
   B.reset = (arch, seed) => { const g = window.__greed; B.t = 0; B.fn = makeBot(g.sim, ARCH[arch], g.G.makeRng(seed * 7 + 3), g.G); };
-  B.want = dt => { const g = window.__greed, s = g.sim; B.t += dt; return s.isPlaying() ? B.fn(B.t) : s.diver.x; };
+  B.want = dt => { const g = window.__greed, s = g.sim; B.t += dt; return s.isPlaying() || s.state === 'READY' ? B.fn(B.t) : { tx: s.diver.x, hold: false }; };
+  // copy the simulation's events as the game drains them, for picking moments to snapshot
+  const sim = window.__greed.sim, drain = sim.drain; B.ev = [];
+  sim.drain = () => { const e = drain(); for (const x of e) B.ev.push(x.type + (x.kind ? ':' + x.kind : '') + (x.phase ? ':' + x.phase : '') + (x.to && x.type === 'state' ? ':' + x.to : '')); return e; };
   const f = document.createElement('div');
   f.style.cssText = 'position:fixed;left:0;top:0;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:rgba(255,246,220,0.2);border:2px solid rgba(255,246,220,0.5);pointer-events:none;z-index:99999;opacity:0;transition:opacity .15s,transform .15s;';
   document.body.appendChild(f);
@@ -48,30 +54,49 @@ const POLICY = `(() => {
   };
   const secs = async s => { const n = Math.round(s * FPS); for (let i = 0; i < n; i++) await tick(); };
   const fy = H * 0.74;
+  const seenShot = {};
+  const KEYS = /^(collect:relic|collect:abyssal|attack:\w+:telegraph|attack:\w+:execute|steal|shock|escape|bank|vent|turnBack|gasp|guard|state:POCKET|death)/;
   for (let ri = 0; ri < RUNS.length; ri++) {
     const [arch, capS] = RUNS[ri];
-    // touch: starts (or restarts) the dive; the finger then drags relative to where it landed
-    let fx = W / 2;
-    await p.mouse.move(fx, fy); await p.mouse.down();
+    let fx = W / 2, held = false;
     await p.evaluate(([a, sd]) => window.__bot.reset(a, sd), [arch, seeds[ri] || 1]);
-    let st;
+    let st, pend = [];
+    if (ri > 0) { await p.mouse.move(fx, fy); await p.mouse.down(); held = true; } // a touch on the results screen dives again
     for (let i = 0; i < FPS * +capS; i++) {
       const want = await p.evaluate(() => window.__bot.want(1 / 30));
-      st = await p.evaluate(() => { const g = window.__greed, s = g.sim; return { tx: s.diver.tx - s.diver.nudge, upp: g.unitsPerPx(), playing: s.isPlaying(), screen: g.screen }; });
-      if (!st.playing) break;
-      // move the finger by the change the bot wants, through the game's own drag gain (1.35)
-      const dxPx = (want - st.tx) / (st.upp * 1.35);
-      if (Math.abs(dxPx) > 0.2) { fx = Math.max(4, Math.min(W - 4, fx + dxPx)); await p.mouse.move(fx, fy); }
-      await p.evaluate(([x, y]) => window.__bot.finger(x, y, true), [fx, fy]);
+      st = await p.evaluate(() => { const g = window.__greed, s = g.sim; return { tx: s.diver.tx - s.diver.nudge, upp: g.unitsPerPx(), state: s.state, screen: g.screen }; });
+      if (st.state === 'DYING' || st.state === 'GAME_OVER') break;
+      // hold to dive, release to escape: the finger goes down and up for real
+      if (want.hold && !held) { await p.mouse.move(fx, fy); await p.mouse.down(); held = true; }
+      else if (!want.hold && held && st.state === 'DIVING') { await p.mouse.up(); held = false; }
+      // during the escape the bot steers with a fresh touch (which never dives)
+      if (!held && st.state === 'ESCAPING' && Math.abs(want.tx - st.tx) > 0.25) { await p.mouse.move(fx, fy); await p.mouse.down(); held = true; }
+      if (held && (st.state === 'BANKING' || st.state === 'POCKET') && !want.hold) { await p.mouse.up(); held = false; }
+      if (held && st.state !== 'BANKING') {
+        // move the finger by the change the bot wants, through the game's own drag gain (1.35)
+        const dxPx = (want.tx - st.tx) / (st.upp * 1.35);
+        if (Math.abs(dxPx) > 0.2) { fx = Math.max(4, Math.min(W - 4, fx + dxPx)); await p.mouse.move(fx, fy); }
+      }
+      await p.evaluate(([x, y, on]) => window.__bot.finger(x, y, on), [fx, fy, held]);
       await tick();
+      if (SHOTS) {
+        const ev = await p.evaluate(() => window.__bot.ev.splice(0));
+        for (const k of ev) { const m = k.match(KEYS); if (m && !seenShot[m[1]]) { seenShot[m[1]] = 1; pend.push([m[1], 4]); } }
+        for (const q of pend) if (--q[1] === 0) await p.screenshot({ path: path.join(SHOTS, String(frame).padStart(5, '0') + '_' + q[0].replace(/:/g, '_') + '.png') });
+        pend = pend.filter(q => q[1] > 0);
+      }
     }
-    await p.mouse.up(); await p.evaluate(() => window.__bot.finger(0, 0, false));
+    if (held) { await p.mouse.up(); held = false; }
+    await p.evaluate(() => window.__bot.finger(0, 0, false));
     // if the cap ended the run first, let it end the honest way: the air runs out
-    if ((await p.evaluate(() => window.__greed.sim.isPlaying()))) await p.evaluate(() => { const s = window.__greed.sim; s.world.pockets.forEach(q => { q.used = true; }); s.o2 = 0.4; });
-    for (let i = 0; i < FPS * 8; i++) { await tick(); if (await p.evaluate(() => window.__greed.screen === 'result')) break; }
-    const r = await p.evaluate(() => { const s = window.__greed.sim; return { cause: s.run.cause, score: s.run.score, depthM: Math.round(s.run.depthM), attacks: s.run.attacks, dodges: s.run.dodges, pockets: s.run.pockets }; });
+    if (await p.evaluate(() => window.__greed.sim.active())) await p.evaluate(() => { const s = window.__greed.sim; s.world.vents.forEach(v => { v.cool = 99; }); s.o2 = 0.4; });
+    for (let i = 0; i < FPS * 14; i++) { await tick(); if (await p.evaluate(() => window.__greed.screen === 'result')) break; }
+    const r = await p.evaluate(() => { const s = window.__greed.sim; return { cause: s.run.cause, banked: s.run.banked, lost: s.run.lost, depthM: Math.round(s.run.depthM), dives: s.run.dives, banks: s.run.banks, attacks: s.run.attacks, dodges: s.run.dodges }; });
     console.log(arch, JSON.stringify(r), 'at', (frame / FPS).toFixed(1) + 's');
-    await secs(3.5);
+    await secs(2.5);
+    if (SHOTS && ri === 0) await p.screenshot({ path: path.join(SHOTS, String(frame).padStart(5, '0') + '_result.png') });
+    // the next run starts with a touch on the results screen
+    if (ri < RUNS.length - 1) { await p.mouse.move(W / 2, fy); }
   }
   ff.stdin.end();
   await new Promise(r => ff.on('close', r));

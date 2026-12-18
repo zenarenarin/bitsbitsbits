@@ -239,6 +239,9 @@ function createRenderer(THREE, canvas, ctx, sim) {
     },
     (o, j) => {
       o.root.scale.setScalar(j.s);
+      // the deadly kind: blood-red, slow, with a hard warm halo; it is meant to look wrong
+      if (j.deadly) { o.bell.material.color.setRGB(1, 0.42, 0.36); o.tu.tint.value.set(1, 0.38, 0.32); o.glow.material.map = glowWarm; o.glow.material.color.setRGB(1, 0.35, 0.25); }
+      else { o.bell.material.color.setRGB(1, 1, 1); o.tu.tint.value.set(1, 1, 1); o.glow.material.map = glowBio; o.glow.material.color.setRGB(1, 1, 1); }
       o.bell.position.y = 0.195; o.tent.position.y = 0.07;
       o.tu.ph.value = (j.id * 2.39) % TAU;
       o.glow.scale.setScalar(1.7); o.glow.position.y = 0.12;
@@ -254,14 +257,15 @@ function createRenderer(THREE, canvas, ctx, sim) {
       o.bell.scale.set(1 + 0.07 * pulse, 1 - 0.09 * pulse, 1);
       const vx = (p.x - o.lastX) / Math.max(1e-3, time_dt); o.lastX = p.x;
       o.tu.time.value = time; o.tu.sway.value = damp(o.tu.sway.value, clamp(-vx * 0.5, -1, 1), 4, time_dt);
-      o.glow.material.opacity = (0.4 + 0.12 * pulse) * (0.8 + bgU.bio.value * 0.5);
+      o.glow.material.opacity = j.deadly ? 0.55 + 0.2 * pulse : (0.4 + 0.12 * pulse) * (0.8 + bgU.bio.value * 0.5);
+      o.glow.scale.setScalar(j.deadly ? 2.3 : 1.7);
     });
   const _jp = {};
 
-  // air pockets: a luminous cluster of bubbles, single use, dissipates when breathed
+  // air vents: a luminous cluster of trapped bubbles; breathed out, it forms again slowly
   const airT = tex(Art.airBubble());
   const NAB = 9;
-  const pockets = makePool(
+  const ventPool = makePool(
     () => {
       const g = new THREE.Group(); scene.add(g); g.position.z = 0.6;
       const glow = new THREE.Sprite(spriteMat(glowAir, { blending: ADD, opacity: 0.5 })); g.add(glow);
@@ -269,30 +273,72 @@ function createRenderer(THREE, canvas, ctx, sim) {
       for (let i = 0; i < NAB; i++) { const b = new THREE.Sprite(spriteMat(airT, { opacity: 0.9 })); g.add(b); bubs.push(b); }
       return { root: g, glow, bubs, gone: 0 };
     },
-    (o, p) => {
-      o.gone = p.used ? 1 : 0;
-      o.seed = (p.id * 7.13) % 1;
-      o.root.scale.setScalar(p.r / 1.15);
+    (o, v) => {
+      o.gone = v.cool > 0 ? 1 : 0;
+      o.seed = (v.id * 7.13) % 1;
+      o.root.scale.setScalar(v.r / 1.0);
     },
-    (o, p) => {
-      const vis = near(p.y) && o.gone < 1;
+    (o, v) => {
+      // used: it bursts away; in the last second of its cooldown it gathers again
+      const want = v.cool > 1.2 ? 1 : v.cool > 0 ? v.cool / 1.2 : 0;
+      o.gone = want > o.gone ? Math.min(want, o.gone + time_dt / 0.45) : Math.max(want, o.gone - time_dt / 1.2);
+      const vis = near(v.y) && o.gone < 0.999;
       o.root.visible = vis; if (!vis) return;
-      if (p.used) o.gone = Math.min(1, o.gone + time_dt / 0.45);
-      const g = o.gone, wob = p.unstable === 2 ? Math.sin(time * 9 + o.seed * 9) * 0.06 : 0;
-      o.root.position.set(p.x + p.drift + wob, p.y, 0.6);
+      const g = o.gone;
+      o.root.position.set(v.x, v.y, 0.6);
       o.glow.scale.setScalar((2.9 + 0.25 * Math.sin(time * 1.8 + o.seed * 7)) * (1 + g * 0.8));
-      o.glow.material.opacity = (0.42 + 0.12 * Math.sin(time * 2.2 + o.seed * 5)) * (1 - g) * (p.missed ? 0.6 : 1);
+      o.glow.material.opacity = (0.46 + 0.14 * Math.sin(time * 2.2 + o.seed * 5)) * (1 - g);
       for (let i = 0; i < NAB; i++) {
-        const b = o.bubs[i], u = i / NAB, a = u * TAU + o.seed * 6;
+        const b = o.bubs[i], u = i / NAB, an = u * TAU + o.seed * 6;
         // each bubble rises through the cluster and slips back in at the bottom
         const rise = (time * (0.22 + u * 0.12) + u * 3.7 + o.seed) % 1;
         const rr = (0.25 + 0.45 * ((i * 0.37) % 1)) * (1 + g * 2.5);
-        b.position.set(Math.cos(a + time * 0.4) * rr * 0.9, lerp(-0.55, 0.55, rise) + g * (1.2 + u), 0.02);
-        const sz = (0.16 + 0.2 * ((i * 0.61) % 1)) * (1 - g * 0.6);
-        b.scale.setScalar(sz);
+        b.position.set(Math.cos(an + time * 0.4) * rr * 0.9, lerp(-0.55, 0.55, rise) + g * (1.2 + u), 0.02);
+        b.scale.setScalar((0.16 + 0.2 * ((i * 0.61) % 1)) * (1 - g * 0.6));
         b.material.opacity = Math.sin(rise * Math.PI) * 0.95 * (1 - g);
       }
     });
+
+  // safe pockets: trapped air under a rock ceiling, glowing; the surface is the first
+  const domeLineC = (() => { const [c, g] = mkCanvas(256, 32); const gr = g.createLinearGradient(0, 0, 0, 32); gr.addColorStop(0, 'rgba(255,248,214,0)'); gr.addColorStop(0.55, 'rgba(255,248,214,0.95)'); gr.addColorStop(1, 'rgba(255,248,214,0)'); g.fillStyle = gr; g.fillRect(0, 0, 256, 32); return c; })();
+  const domeAirC = (() => { const [c, g] = mkCanvas(128, 64); const gr = g.createRadialGradient(64, 64, 4, 64, 64, 64); gr.addColorStop(0, 'rgba(252,246,222,0.75)'); gr.addColorStop(0.6, 'rgba(240,232,200,0.35)'); gr.addColorStop(1, 'rgba(240,232,200,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 64); return c; })();
+  const domeLineT = tex(domeLineC), domeAirT = tex(domeAirC);
+  function makeDome() {
+    const g = new THREE.Group(); scene.add(g); g.visible = false;
+    const air = new THREE.Mesh(plane(12, 3.2), basic(domeAirT, { fog: false, opacity: 0.8 })); air.position.set(0, 0.95, 0.3); g.add(air);
+    const glow = new THREE.Sprite(spriteMat(glowAir, { blending: ADD, opacity: 0.5 })); glow.scale.set(12, 5, 1); glow.position.set(0, 0.6, 0.35); g.add(glow);
+    const line = new THREE.Mesh(plane(11.5, 0.45), basic(domeLineT, { fog: false, opacity: 0.9, blending: ADD })); line.position.set(0, 0.42, 0.62); g.add(line);
+    const ceil = [];
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(rockGeo, rockMats[i % rockMats.length]);
+      const x = -6 + i * 2.4, sc = 3.2 + (i % 3) * 0.5;
+      m.position.set(x, 2.55 + (i % 2) * 0.35, 0.4 + i * 0.01); m.scale.set(sc * 1.25, sc, 1); m.rotation.z = (i % 2 ? 0.2 : -0.15);
+      g.add(m); ceil.push(m);
+    }
+    const bubs = [];
+    for (let i = 0; i < 14; i++) { const b = new THREE.Sprite(spriteMat(airT, { opacity: 0.8 })); b.position.z = 0.64; g.add(b); bubs.push(b); }
+    return { g, air, glow, line, bubs, pulse: 0 };
+  }
+  const domes = [makeDome(), makeDome()];
+  function drawDome(o, cp, alpha) {
+    if (!cp || cp.surface || alpha <= 0.01 || !near(cp.y)) { o.g.visible = false; return; }
+    o.g.visible = true;
+    o.g.position.set(0, cp.y, 0);
+    o.pulse = Math.max(0, o.pulse - time_dt * 1.2);
+    const sh = 0.5 + 0.5 * Math.sin(time * 1.7 + cp.n);
+    o.glow.material.opacity = (0.38 + 0.1 * sh + o.pulse * 0.5) * alpha;
+    o.air.material.opacity = (0.55 + 0.1 * sh + o.pulse * 0.3) * alpha;
+    o.line.material.opacity = (0.65 + 0.25 * Math.sin(time * 3.1)) * alpha;
+    o.line.scale.y = 1 + 0.15 * Math.sin(time * 2.3);
+    for (let i = 0; i < o.bubs.length; i++) {
+      const b = o.bubs[i], u = i / o.bubs.length;
+      const rise = (time * (0.3 + u * 0.2) + u * 5.3) % 1;
+      b.position.x = -5 + u * 10 + Math.sin(time + i) * 0.2;
+      b.position.y = lerp(-1.4, 0.42, rise);
+      b.scale.setScalar(0.1 + 0.12 * ((i * 0.61) % 1));
+      b.material.opacity = Math.sin(rise * Math.PI) * 0.8 * alpha;
+    }
+  }
 
   // ---- the diver ----------------------------------------------------------------
   const diverT = tex(Art.diver()); diverT.repeat.set(0.25, 1);
@@ -351,6 +397,10 @@ function createRenderer(THREE, canvas, ctx, sim) {
   const edgeC = (() => { const [c, g] = mkCanvas(16, 256); const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, 'rgba(246,214,140,0)'); gr.addColorStop(0.5, 'rgba(246,214,140,0.9)'); gr.addColorStop(1, 'rgba(246,214,140,0)'); g.fillStyle = gr; g.fillRect(6, 0, 4, 256); return c; })();
   const reachLine = new THREE.Mesh(plane(0.22, 1), basic(tex(edgeC), { opacity: 0, blending: ADD, fog: false })); reachLine.position.z = 0.66; scene.add(reachLine);
   const tipGlow = new THREE.Sprite(spriteMat(glowWarm, { blending: ADD, opacity: 0 })); tipGlow.scale.setScalar(2.2); tipGlow.position.z = 0.72; scene.add(tipGlow);
+  // the steal: a ring where the tendril will close
+  const grabRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.0, 64), basic(null, { color: 0xf6d690, opacity: 0, fog: false, blending: ADD }));
+  grabRing.position.z = 0.74; scene.add(grabRing);
+  const grabGlow = new THREE.Sprite(spriteMat(glowWarm, { blending: ADD, opacity: 0 })); grabGlow.position.z = 0.73; scene.add(grabGlow);
   const streakT = tex(Art.streaks(), { repeat: true });
   const strikeT = tex(Art.streaks(), { repeat: true });
   const strike = new THREE.Mesh(plane(1, 1), basic(strikeT, { opacity: 0, blending: ADD, fog: false }));
@@ -490,6 +540,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
   // ---- per-run state and event hooks -------------------------------------------------
   let time = 0, time_dt = 0.016, jawOpen = 0.04, vis = 0.3, kick = 0, camPush = 0, flipRot = 0, flash = 0;
   let death = null; // { cause, t }
+  let shockT = 0;
   const st = { fade: 0 };
   R.flash = (v, rgb) => { flash = Math.max(flash, v); if (rgb) ovU.flashCol.value.set(rgb[0], rgb[1], rgb[2]); else ovU.flashCol.value.set(1, 0.95, 0.8); };
   R.push = v => { camPush = Math.max(camPush, v); };
@@ -499,24 +550,32 @@ function createRenderer(THREE, canvas, ctx, sim) {
     if (cause === 'jelly') { R.flash(0.85, [0.75, 0.95, 1]); R.burst(sim.diver.x, sim.diver.y, [0.6, 0.95, 1], 26, 4, 0.9, 0); }
   };
   R.onBreath = (x, y, big) => { R.burst(x, y, [1, 0.97, 0.85], big ? 34 : 24, 2.6, 1.1, 2.2); R.flash(0.08); };
+  // letting go: a kick of bubbles, and the camera turns to look up the shaft
+  R.onEscape = () => { for (let i = 0; i < 5; i++) bubble(sim.diver.x + (Math.random() - 0.5) * 0.5, sim.diver.y - 0.2 - i * 0.12, 0.12 + Math.random() * 0.14); R.burst(sim.diver.x, sim.diver.y - 0.3, [0.95, 0.95, 0.9], 10, 2.2, 0.7, 1.5); };
+  R.onBank = () => { domes[0].pulse = 1; R.flash(0.16, [1, 0.92, 0.7]); };
+  R.onShock = (x, y) => { R.flash(0.45, [0.7, 0.92, 1]); R.burst(x, y, [0.6, 0.95, 1], 22, 4, 0.9, 0); shockT = 0.5; };
+  R.onSteal = (x, y) => { R.burst(x, y, [1, 0.8, 0.4], 26, 3.5, 1.1, -0.6); R.flash(0.18, [1, 0.7, 0.5]); };
   R.resetRun = () => { death = null; st.fade = 0; diver.visible = true; ovU.close.value = 0; camPush = 0; };
   R.snapCamera = () => { camY = cameraTarget(sim); };
   const _eye = new THREE.Vector3();
   function cameraTarget(S) {
     const d = S.diver;
     if (S.state === GS.READY) return d.y + viewH * 0.1; // the surface sits below the title
-    return d.y - viewH * 0.2; // the diver rides in the upper third: you see what is coming
+    if (S.state === GS.POCKET || S.state === GS.BANKING) return d.y - viewH * 0.14; // the next dive's treasure in view
+    if (S.state === GS.ESCAPING) return d.y + viewH * 0.06; // home is up there; the chase stays in view below
+    return d.y - viewH * 0.2; // diving: the diver rides in the upper third, you see what is coming
   }
 
   R.render = function (dt, S) {
     time += dt; time_dt = Math.max(1e-3, dt); frame++;
-    const d = S.diver, m = S.mon, a = m.attack, state = S.state, playing = state === GS.PLAYING;
+    const d = S.diver, m = S.mon, a = m.attack, state = S.state, playing = S.active();
+    const idle = state === GS.READY || state === GS.POCKET || (state === GS.BANKING && S.bank && S.bank.phase === 'bank');
     const o2 = clamp(S.o2 / CFG.O2.max, 0, 1), grace = S.grace >= 0;
     const depthM = S.depthM();
     if (death) death.t += dt;
 
     // camera
-    camY = damp(camY, cameraTarget(S), state === GS.READY ? 2.5 : 6, dt);
+    camY = damp(camY, cameraTarget(S), state === GS.READY ? 2.5 : state === GS.ESCAPING ? 4 : 6, dt);
     camPush = Math.max(0, camPush - dt * 1.5);
     camera.position.set(0, camY, dist * (1 - camPush * 0.04));
     bgU.camY.value = camY; bgU.time.value = time;
@@ -535,33 +594,40 @@ function createRenderer(THREE, canvas, ctx, sim) {
 
     // the world, from pools
     const W = S.world;
-    rocks.sync(W.rocks, S); treasures.sync(W.treasures, S); jellies.sync(W.jellies, S); pockets.sync(W.pockets, S);
+    rocks.sync(W.rocks, S); treasures.sync(W.treasures, S); jellies.sync(W.jellies, S); ventPool.sync(W.vents, S);
+    drawDome(domes[0], S.cp, 1);
+    drawDome(domes[1], S.cpPrev, S.bank ? 1 - clamp(S.bank.t / S.bank.dur, 0, 1) : 0);
 
     // ---- diver
-    diver.position.x = d.x; diver.position.y = d.y + (state === GS.READY ? Math.sin(time * 1.6) * 0.08 : 0);
-    let wantRot = (state === GS.READY ? 0 : Math.PI) - d.vx * 0.05;
+    diver.position.x = d.x; diver.position.y = d.y + (idle ? Math.sin(time * 1.6) * 0.08 : 0);
+    // head down while diving (and gliding to the next pocket), head up while escaping or resting
+    const down = state === GS.DIVING || (state === GS.BANKING && S.bank && S.bank.phase === 'transfer') || (death && death.cause !== 'oxygen' && d.vy < 0);
+    let wantRot = (down ? Math.PI : 0) + (down ? -1 : 1) * d.vx * 0.05;
+    shockT = Math.max(0, shockT - dt);
+    if (d.stun > 0) wantRot += Math.sin(time * 38) * 0.3 * (d.stun / CFG.SHOCK.stun);
     if (death && death.cause === 'jelly') wantRot += Math.sin(time * 40) * 0.25 * Math.max(0, 1 - death.t * 1.5);
     if (death && death.cause === 'oxygen') wantRot = Math.PI * 0.55 + Math.sin(time * 0.8) * 0.1;
     flipRot = damp(flipRot, wantRot, 9, dt);
     diverMesh.rotation.z = flipRot;
     const breathK = S.breathT > 0 ? Math.sin((0.9 - S.breathT) / 0.9 * Math.PI) : 0;
     diverMesh.scale.setScalar(1 + breathK * 0.14);
-    const kickRate = state === GS.READY ? 2.5 : death ? (death.cause === 'oxygen' ? 0.6 : 0) : lerp(4.5, 7, o2);
+    const kickRate = idle ? 2.5 : death ? (death.cause === 'oxygen' ? 0.6 : 0) : d.stun > 0 ? 0 : state === GS.ESCAPING ? lerp(6, 9, o2) : lerp(4.5, 7, o2);
     kick += dt * kickRate;
     diverT.offset.x = (Math.floor(kick) % 4) * 0.25;
     // the lamp dims with the air; it flickers when the tank is empty
-    let lampA = state === GS.READY ? 0.42 : lerp(0.14, 0.46, Math.pow(o2, 0.7)) + 0.05 * Math.sin(time * 3);
+    let lampA = idle ? 0.42 : lerp(0.14, 0.46, Math.pow(o2, 0.7)) + 0.05 * Math.sin(time * 3);
+    if (shockT > 0) lampA *= 0.5 + 0.5 * (Math.sin(time * 47) > 0 ? 1 : 0.1);
     if (grace) lampA *= 0.55 + 0.45 * (Math.sin(time * 23) > -0.3 ? 1 : 0.2);
     lampA += breathK * 0.25;
     if (death) lampA *= death.cause === 'oxygen' ? Math.max(0, 1 - death.t / 1.2) : Math.max(0, 1 - death.t * 2);
     lamp.material.opacity = lampA;
     lamp.scale.setScalar(lerp(2.0, 2.7, o2) + breathK * 0.6);
-    ring.material.opacity = state === GS.READY ? 0.25 + 0.25 * Math.sin(time * 3) : Math.max(0, ring.material.opacity - dt * 2);
+    ring.material.opacity = state === GS.READY || state === GS.POCKET ? 0.25 + 0.25 * Math.sin(time * 3) : Math.max(0, ring.material.opacity - dt * 2);
     ring.scale.setScalar(1 + 0.12 * Math.sin(time * 3));
     // exhaust: fewer bubbles as the air thins
     bubT0 -= dt;
-    if (bubT0 <= 0 && (playing || state === GS.READY)) {
-      bubT0 = state === GS.READY ? 0.7 : grace ? 1.6 : lerp(1.3, 0.3, o2);
+    if (bubT0 <= 0 && (playing || idle)) {
+      bubT0 = idle ? 0.7 : grace ? 1.6 : lerp(1.3, 0.3, o2);
       bubble(d.x + (Math.random() - 0.5) * 0.2, d.y + 0.3, 0.12 + Math.random() * 0.12 * (0.5 + o2));
     }
     for (const b of bubbles) {
@@ -573,14 +639,14 @@ function createRenderer(THREE, canvas, ctx, sim) {
     if (death && death.cause === 'monster' && death.t > 0.25) diver.visible = false;
 
     // ---- the predator
-    const hidden = m.hideT > 0 && (m.state === MS.STALKING || m.state === MS.HUNTING);
-    const baseVis = { DORMANT: 0.22, STALKING: 0.5, HUNTING: 0.7, APPROACHING: 0.8, ATTACKING: 1, RECOVERING: 0.55 }[m.state] || 0.5;
+    const hidden = m.hideT > 0 && (m.state === MS.STALKING || m.state === MS.HUNTING || m.state === MS.RECOVERING);
+    const baseVis = { RESTING: 0.15, DORMANT: 0.22, STALKING: 0.5, HUNTING: 0.7, GUARDING: 0.75, APPROACHING: 0.8, ATTACKING: 1, RECOVERING: 0.55, PURSUING: m.pursuit > 0 ? 0.8 : 0.45 }[m.state] || 0.5;
     vis = damp(vis, hidden ? 0.12 : baseVis, hidden ? 0.8 : 1.5, dt);
     C.position.x = m.x; C.position.y = m.y + MON_DY;
     const breathe = Math.sin(time * (m.hunting ? 1.1 : 0.6));
     CI.scale.set(MON_SCALE * (1 + breathe * 0.012), MON_SCALE * (1 + breathe * 0.02), MON_SCALE);
     let tilt = clamp((d.x - m.x) * 0.025, -0.1, 0.1) * vis + clamp(-m.vx * 0.012, -0.08, 0.08);
-    let jaw = (m.state === MS.APPROACHING ? 0.3 : m.hunting ? 0.26 : 0.2) + breathe * 0.02;
+    let jaw = (m.state === MS.APPROACHING || m.state === MS.GUARDING ? 0.3 : m.hunting ? 0.26 : 0.2) + breathe * 0.02;
     let glowBoost = 0;
     if (a) {
       const k = a.t / (a.dur[a.phase] || 1);
@@ -593,7 +659,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
       else if (a.type === 'suction') {
         jaw = a.phase === 'anticipate' ? 0.2 : a.phase === 'telegraph' ? lerp(0.25, 0.55, k) : a.phase === 'execute' ? 0.58 + 0.05 * Math.sin(time * 14) : lerp(0.5, 0.25, k);
         glowBoost = a.phase === 'execute' ? 0.6 : 0.35;
-      }
+      } else if (a.type === 'steal') { tilt += a.side * 0.1; jaw = 0.22; glowBoost = a.phase === 'telegraph' ? 0.5 : 0.25; }
     }
     if (death && death.cause === 'monster') jaw = death.t < 0.12 ? 0.6 : 0;
     jawOpen = damp(jawOpen, jaw, (a && a.type === 'lunge' && a.phase === 'execute') || death ? 30 : 8, dt);
@@ -620,7 +686,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
     bgU.eyeUv.value.set(eyeScr.x * 0.5 + 0.5, eyeScr.y * 0.5 + 0.5);
     bgU.eyeGlow.value = damp(bgU.eyeGlow.value, hidden ? 0.05 : open * (0.35 + 0.65 * vis) + glowBoost * 0.6, 3, dt);
     const gap = d.y - m.y;
-    const threat = m.state === MS.DORMANT ? 0 : clamp(1 - (gap - 3) / 18, 0, 1) * (a ? 1 : m.state === MS.APPROACHING ? 0.85 : m.hunting ? 0.7 : 0.45);
+    const threat = m.state === MS.DORMANT || m.state === MS.RESTING ? 0 : clamp(1 - (gap - 3) / 18, 0, 1) * (a ? 1 : m.state === MS.APPROACHING ? 0.85 : m.hunting ? 0.7 : 0.45);
     R.threat = threat;
     bgU.dread.value = damp(bgU.dread.value, (m.hunting ? 0.35 : 0) + (a ? 0.2 : 0), 1, dt);
     ovU.danger.value = damp(ovU.danger.value, threat, 3, dt);
@@ -639,6 +705,14 @@ function createRenderer(THREE, canvas, ctx, sim) {
       reachLine.position.set(x0, d.y, 0.66); reachLine.scale.y = viewH * 0.7;
       reachLine.material.opacity = a.phase === 'recover' ? Math.max(0, 0.7 * (1 - a.t / a.dur.recover)) : a.phase === 'anticipate' ? 0.3 * (a.t / a.dur.anticipate) : 0.55 + 0.25 * Math.sin(time * 14);
       tipGlow.position.set(a.front + a.side * 0.5, d.y, 0.72); tipGlow.material.opacity = 0.55;
+    } else if (a && a.type === 'steal') {
+      // a tendril snakes in from its side toward the ring; the ring is where it will close
+      const base = a.side * (CFG.HALF_W + 2.5), tipX = lerp(base, a.gx + a.side * 0.2, a.tip);
+      tendril.visible = a.tip > 0.02;
+      tendril.position.set(tipX, a.gy + Math.sin(time * 7) * 0.1, 0.7);
+      tendril.scale.x = a.side;
+      tipGlow.position.set(tipX - a.side * 0.3, a.gy, 0.72); tipGlow.material.opacity = 0.35 + 0.3 * a.tip;
+      band.material.opacity = Math.max(0, band.material.opacity - dt * 3); reachLine.material.opacity = Math.max(0, reachLine.material.opacity - dt * 3);
     } else {
       tendril.visible = false; band.material.opacity = Math.max(0, band.material.opacity - dt * 3);
       reachLine.material.opacity = Math.max(0, reachLine.material.opacity - dt * 3); tipGlow.material.opacity = Math.max(0, tipGlow.material.opacity - dt * 3);
@@ -656,6 +730,14 @@ function createRenderer(THREE, canvas, ctx, sim) {
       strikeT.offset.x += dt * (a.phase === 'execute' ? 2.4 : 0.8);
       strike.material.opacity = a.phase === 'telegraph' ? 0.12 + 0.2 * smooth(a.t / a.dur.telegraph) : a.phase === 'execute' ? 0.36 : Math.max(0, 0.36 * (1 - a.t / a.dur.recover));
     } else strike.material.opacity = Math.max(0, strike.material.opacity - dt * 3);
+    if (a && a.type === 'steal' && a.phase !== 'recover') {
+      const k = a.t / (a.dur[a.phase] || 1);
+      grabRing.position.set(a.gx, a.gy, 0.74);
+      const rs = CFG.STEAL.r / 0.95 * (a.phase === 'anticipate' ? 1.4 - 0.4 * k : a.phase === 'execute' ? 1 - 0.35 * k : 1);
+      grabRing.scale.setScalar(rs);
+      grabRing.material.opacity = a.phase === 'anticipate' ? 0.25 * k : a.phase === 'telegraph' ? 0.5 + 0.3 * Math.sin(time * 16) : 0.9;
+      grabGlow.position.set(a.gx, a.gy, 0.73); grabGlow.scale.setScalar(2.6 * rs); grabGlow.material.opacity = grabRing.material.opacity * 0.5;
+    } else { grabRing.material.opacity = Math.max(0, grabRing.material.opacity - dt * 4); grabGlow.material.opacity = Math.max(0, grabGlow.material.opacity - dt * 4); }
     // the inflow toward the mouth, from both sides
     const pull = a && a.type === 'suction' ? S.flow.pull : 0;
     const cxF = a && a.type === 'suction' ? a.cx : 0;
@@ -674,7 +756,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
       const sd = pSeed[i];
       let vx = Math.sin(time * 0.3 + sd * 20) * 0.12 + fx * (0.6 + sd * 0.6);
       let vy = 0.06 + Math.cos(time * 0.25 + sd * 13) * 0.08;
-      if (m.state !== MS.DORMANT && !hidden) {
+      if (m.state !== MS.DORMANT && m.state !== MS.RESTING && !hidden) {
         const dx = x - m.x, dy = y - (m.y - 5), r2 = dx * dx + dy * dy;
         if (r2 < 90) { const f = (1 - r2 / 90) * 2.0 * vis; const r = Math.sqrt(r2) || 1; vx += dx / r * f; vy += dy / r * f; }
       }
@@ -705,7 +787,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
     for (let si = 0; si < schools.length; si++) {
       const sc = schools[si];
       const dcx = sc.x - m.x, dcy = sc.y - (m.y - 4);
-      const close = m.state !== MS.DORMANT && !hidden && Math.hypot(dcx, dcy) < 14;
+      const close = m.state !== MS.DORMANT && m.state !== MS.RESTING && !hidden && Math.hypot(dcx, dcy) < 14;
       sc.flee = damp(sc.flee, close ? 1 : 0, 2, dt);
       sc.x += sc.dir * sc.speed * dt * (1 + sc.flee * 3);
       sc.y += sc.flee * sign(dcy || 1) * dt * 2.5;

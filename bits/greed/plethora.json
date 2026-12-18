@@ -3,12 +3,12 @@
   "runtime": "plethora-bit@2",
   "entry": "main.js",
   "title": "GREED",
-  "description": "An endless descent. Drag to steer a diver down through an abyss of pearls, relics and abyssal objects. Breathe from luminous air pockets before your tank runs dry, slip between lethal jellyfish, and read the predator that stalks you from below: its lunges, sweeps and suction can all be dodged. The more you take, the closer it comes.",
+  "description": "Hold to dive, let go to escape. Dive from a safe air pocket into an endless shaft of pearls, relics and abyssal treasure while your tank drains and the creature below takes an interest. Let go and race back up to the pocket to bank your haul, then dive again from deeper. Jellyfish shock you, it lunges, sweeps, pulls and steals, and everything can be dodged. Die below and you lose what you carried.",
   "tags": [
     "arcade",
-    "endless",
-    "survival",
+    "one-touch",
     "risk",
+    "push-your-luck",
     "underwater",
     "3d"
   ],
@@ -28,6 +28,36 @@
   },
   "memory": {
     "records": {
+      "banked": {
+        "label": "Best Banked",
+        "valueType": "number",
+        "order": "desc",
+        "format": "integer",
+        "periods": [
+          "daily",
+          "weekly",
+          "all_time"
+        ],
+        "scopes": [
+          "following",
+          "global"
+        ],
+        "dedupe": "best_per_user"
+      },
+      "daily_banked": {
+        "label": "Today's Abyss",
+        "valueType": "number",
+        "order": "desc",
+        "format": "integer",
+        "periods": [
+          "daily"
+        ],
+        "scopes": [
+          "following",
+          "global"
+        ],
+        "dedupe": "best_per_user"
+      },
       "haul": {
         "label": "Best Haul (classic)",
         "valueType": "number",
@@ -59,7 +89,7 @@
         "dedupe": "best_per_user"
       },
       "score": {
-        "label": "Best Score",
+        "label": "Best Score (endless)",
         "valueType": "number",
         "order": "desc",
         "format": "integer",
@@ -75,7 +105,7 @@
         "dedupe": "best_per_user"
       },
       "daily_score": {
-        "label": "Today's Abyss",
+        "label": "Today's Abyss (endless)",
         "valueType": "number",
         "order": "desc",
         "format": "integer",
