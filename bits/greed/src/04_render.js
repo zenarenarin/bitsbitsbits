@@ -504,7 +504,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
   const _eye = new THREE.Vector3();
   function cameraTarget(S) {
     const d = S.diver;
-    if (S.state === GS.READY) return d.y - viewH * 0.06;
+    if (S.state === GS.READY) return d.y + viewH * 0.1; // the surface sits below the title
     return d.y - viewH * 0.2; // the diver rides in the upper third: you see what is coming
   }
 

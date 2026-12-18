@@ -1930,7 +1930,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
   const _eye = new THREE.Vector3();
   function cameraTarget(S) {
     const d = S.diver;
-    if (S.state === GS.READY) return d.y - viewH * 0.06;
+    if (S.state === GS.READY) return d.y + viewH * 0.1; // the surface sits below the title
     return d.y - viewH * 0.2; // the diver rides in the upper third: you see what is coming
   }
 
@@ -2198,7 +2198,7 @@ window.plethoraBit = {
     const area = () => ctx.contentSafeArea || ctx.safeArea || { top: 0, right: 0, bottom: 120, left: 0 };
 
     // ---- persistence: one record per device; written once per finished run ----------
-    const blankMetrics = () => ({ runs: 0, timeS: 0, depthM: 0, deaths: { jelly: 0, monster: 0, oxygen: 0 }, pockets: 0, missed: 0, graceSaves: 0, attacks: 0, dodges: 0, nearMisses: 0, treasure: { pearl: 0, relic: 0, abyssal: 0 }, earlyDeaths: 0 });
+    const blankMetrics = () => ({ runs: 0, timeS: 0, depthM: 0, deaths: { jelly: 0, monster: 0, oxygen: 0 }, pockets: 0, missed: 0, graceSaves: 0, attacks: 0, dodges: 0, nearMisses: 0, treasure: { pearl: 0, relic: 0, abyssal: 0 }, earlyDeaths: 0, restarts: 0, quickRestarts: 0, gapS: 0, bests: 0, bestGain: 0 });
     const defaults = () => ({ v: 2, best: 0, deepest: 0, runs: 0, daily: { day: '', best: 0 }, metrics: blankMetrics() });
     let save = defaults();
     try {
@@ -2246,7 +2246,6 @@ window.plethoraBit = {
 .greed .g-v.new{color:#f6d57a}
 .greed .g-cause{font-size:15px;letter-spacing:.3em;text-indent:.3em;color:rgba(222,196,150,.85);margin-top:22px}
 .greed .g-again{font-size:14px;letter-spacing:.34em;text-indent:.34em;color:rgba(239,230,192,.7);margin-top:34px;transition:opacity .3s}
-.greed .g-board{font-size:11px;letter-spacing:.2em;color:rgba(239,230,192,.4);margin-top:14px;min-height:1em}
 .greed .hide{opacity:0}
 .greed .gone{display:none}
 </style>
@@ -2261,13 +2260,12 @@ window.plethoraBit = {
   <div class="g-k">DEPTH REACHED</div><div class="g-v g-rd"></div>
   <div class="g-k">PERSONAL BEST</div><div class="g-v g-rb"></div>
   <div class="g-cause"></div>
-  <div class="g-board"></div>
   <div class="g-again">TOUCH TO DIVE AGAIN</div>
 </div>`;
     const $ = s => ui.querySelector(s);
     const H = {
       score: $('.g-score'), mult: $('.g-mult'), o2: $('.g-o2'), segs: ui.querySelectorAll('.g-o2 i'), title: $('.g-title'), hint: $('.g-hint'), stats: $('.g-stats'), statline: $('.g-statline'),
-      result: $('.g-result'), rs: $('.g-rs'), rd: $('.g-rd'), rb: $('.g-rb'), cause: $('.g-cause'), board: $('.g-board'), again: $('.g-again'), modes: ui.querySelectorAll('.g-mode')
+      result: $('.g-result'), rs: $('.g-rs'), rd: $('.g-rd'), rb: $('.g-rb'), cause: $('.g-cause'), again: $('.g-again'), modes: ui.querySelectorAll('.g-mode')
     };
 
     // ---- boot: library, renderer --------------------------------------------------
@@ -2311,7 +2309,7 @@ window.plethoraBit = {
     };
 
     // ---- run setup ---------------------------------------------------------------
-    let mode = 'free', attempt = 0;
+    let mode = 'free', attempt = 0, lastEndAt = 0;
     const seedFor = m => (window.__GREED_DEV && window.__GREED_SEEDS && window.__GREED_SEEDS.length ? window.__GREED_SEEDS.shift() : m === 'daily' ? dailySeed() : (Math.random() * 4294967296) >>> 0);
     let run = {}, shownScore = -1, screen = 'title'; // title | play | result
     function newRun() {
@@ -2335,7 +2333,7 @@ window.plethoraBit = {
       H.o2.style.height = gh + 'px';
       H.title.style.top = Math.max(a.top + 40, h * 0.13) + 'px';
       H.title.querySelector('h1').style.fontSize = Math.min(84, ctx.width * 0.2) + 'px';
-      H.hint.style.top = (h * 0.62) + 'px';
+      H.hint.style.top = Math.min(h * 0.74, h - a.bottom - 92) + 'px';
       H.stats.style.bottom = (a.bottom + 10) + 'px';
       H.result.style.top = Math.max(a.top + 50, h * 0.22) + 'px';
       R.snapCamera();
@@ -2375,6 +2373,8 @@ window.plethoraBit = {
       screen = 'play';
       showTitle(false); showHud(true);
       attempt++;
+      // time between runs and immediate restarts (local playtest metrics only)
+      if (lastEndAt) { const gap = (performance.now() - lastEndAt) / 1000; save.metrics.restarts++; save.metrics.gapS += gap; if (gap < 4) save.metrics.quickRestarts++; lastEndAt = 0; persist(); }
       try { ctx.platform.start({ mode, attempt }); } catch (e) { }
       try { ctx.platform.interact({ type: 'dive' }); } catch (e) { }
       haptic('light');
@@ -2455,6 +2455,8 @@ window.plethoraBit = {
       M.pockets += r.pockets; M.missed += r.missed; M.graceSaves += r.graceUsed; M.attacks += r.attacks; M.dodges += r.dodges; M.nearMisses += r.nearMisses;
       for (const k of ['pearl', 'relic', 'abyssal']) M.treasure[k] += r.count[k];
       if (sim.runT < 20) M.earlyDeaths++;
+      if (run.newBest) { M.bests++; M.bestGain += score - prevBest; }
+      lastEndAt = performance.now();
       persist();
 
       H.rs.textContent = fmt(score);
@@ -2463,7 +2465,6 @@ window.plethoraBit = {
       H.rb.textContent = fmt(best) + (run.newBest ? '  NEW' : '');
       H.rb.classList.toggle('new', run.newBest);
       H.cause.textContent = CAUSE_TEXT[r.cause] || '';
-      H.board.textContent = '';
       H.again.classList.add('hide');
       showResult(true); showHud(false);
       screen = 'result';
@@ -2479,13 +2480,6 @@ window.plethoraBit = {
         const ch = RECORD[mode];
         Promise.resolve().then(() => scoreTrack.submit(ch, { label: fmt(score), metadata: { mode, depth, cause: r.cause } }))
           .then(res => { if (res && res.isPersonalBest && !destroyed && mode === 'free') cloudBest.free = Math.max(cloudBest.free || 0, score); })
-          .then(() => scoreTrack.leaderboard(ch, { scope: 'global', period: mode === 'daily' ? 'daily' : 'all_time', limit: 3 }))
-          .then(lb => {
-            if (destroyed || myAttempt !== attempt || screen !== 'result' || !lb) return;
-            const rows = (lb.rows || lb.entries || []).slice(0, 3).map((x, i) => (i + 1) + '. ' + String(x.username || x.displayName || x.name || '—').slice(0, 14).toUpperCase() + ' ' + fmt(x.value != null ? x.value : x.score || 0));
-            const me = lb.viewerRank && lb.viewerRank.rank != null ? '  ·  YOU #' + lb.viewerRank.rank : '';
-            H.board.textContent = rows.length ? rows.join('   ') + me : '';
-          })
           .catch(err => {
             if (destroyed || myAttempt !== attempt) return;
             try { ctx.platform.error({ stage: 'record', message: String((err && (err.code || err.message)) || err) }); } catch (e) { }
