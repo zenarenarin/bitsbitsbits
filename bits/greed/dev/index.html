@@ -39,7 +39,7 @@ const ctx = {
   markVisualReady(r) { window.__visualReady = r; },
   async importModule(name, version) { if (location.search.includes('failthree') && !window.__failedOnce) { window.__failedOnce = true; throw new Error('simulated download failure'); } return await import('./vendor/three.module.js'); },
   async loadFont(family, name, version, o) { const f = new FontFace(family, `url(./vendor/${name}-${o.weight}${o.style === 'italic' ? '-italic' : ''}.ttf)`, o); await f.load(); document.fonts.add(f); return f; },
-  storage: { get: k => (k in store ? JSON.parse(store[k]) : null), set: (k, v) => { store[k] = JSON.stringify(v); } },
+  storage: { get: k => { const v = localStorage.getItem('greed-dev:' + k); return v == null ? null : JSON.parse(v); }, set: (k, v) => { localStorage.setItem('greed-dev:' + k, JSON.stringify(v)); } },
   music: { unlock: async () => {}, play: () => ({ setIntensity() {}, duck() {}, setVolume() {} }), sting: () => Promise.resolve() },
   pulse: { complete(o) { window.__pulse = o; } },
   platform: { error(p) { window.__platformError = p; console.warn('platform.error', JSON.stringify(p)); }, ready() { window.__ready = true; }, start() {}, interact() {}, milestone() {}, fail(p) { window.__failed = p; }, complete() {}, haptic(k) { (window.__haptics = window.__haptics || []).push(k); }, setScore() {}, emit() {} },

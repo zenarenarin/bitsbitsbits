@@ -183,6 +183,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
       return { root: g, s, glow, anim: -1 };
     },
     (o, t) => {
+      o.rev = null; o.s.material.opacity = 1;
       const list = T_TEX[t.type];
       o.s.material.map = list[t.id % list.length];
       o.glow.material.map = t.type === 'abyssal' ? glowBio : glowWarm;
@@ -211,6 +212,15 @@ function createRenderer(THREE, canvas, ctx, sim) {
       const bob = Math.sin(time * 1.3 + t.ph) * 0.1;
       o.s.position.y = t.y + bob; o.glow.position.y = t.y + bob;
       o.glow.material.opacity = t.type === 'abyssal' ? 0.55 + 0.35 * Math.sin(time * 2.2 + t.ph) : 0.45 + 0.15 * Math.sin(time * 1.7 + t.ph);
+      // a hidden cache is only a glint in the dark until the diver comes close; it brightens as it is found
+      o.rev = t.hidden ? damp(o.rev == null ? 0 : o.rev, t.revealed ? 1 : 0, 3, time_dt) : 1;
+      if (t.hidden) {
+        const glint = Math.max(0, Math.sin(time * 1.9 + t.ph * 3)) ** 8;
+        o.s.material.opacity = lerp(0.12 + 0.3 * glint, 1, o.rev);
+        o.glow.material.opacity *= lerp(0.15 + 0.6 * glint, 1, o.rev);
+      } else o.s.material.opacity = 1;
+      // a trove: a slow, wide halo
+      if (t.trove) { const k = 1 + 0.18 * Math.sin(time * 1.4 + t.ph); o.glow.scale.setScalar(o.sz[1] * 1.45 * k); }
       o.s.material.rotation = t.type === 'pearl' ? 0 : Math.sin(time * (t.type === 'abyssal' ? 0.7 : 0.5) + t.ph) * (t.type === 'abyssal' ? 0.2 : 0.15);
     });
 
@@ -311,17 +321,19 @@ function createRenderer(THREE, canvas, ctx, sim) {
     const ceil = [];
     for (let i = 0; i < 6; i++) {
       const m = new THREE.Mesh(rockGeo, rockMats[i % rockMats.length]);
-      const x = -6 + i * 2.4, sc = 3.2 + (i % 3) * 0.5;
-      m.position.set(x, 2.55 + (i % 2) * 0.35, 0.4 + i * 0.01); m.scale.set(sc * 1.25, sc, 1); m.rotation.z = (i % 2 ? 0.2 : -0.15);
+      // overhangs from both walls; the shaft runs on through the middle
+      const side = i < 3 ? -1 : 1, k = i % 3, x = side * (7.2 - k * 1.55), sc = 3.0 + k * 0.45;
+      m.position.set(x, 2.35 + k * 0.3 - (k === 2 ? 0.25 : 0), 0.4 + i * 0.01); m.scale.set(sc * 1.25, sc, 1); m.rotation.z = (i % 2 ? 0.2 : -0.15);
       g.add(m); ceil.push(m);
     }
     const bubs = [];
     for (let i = 0; i < 14; i++) { const b = new THREE.Sprite(spriteMat(airT, { opacity: 0.8 })); b.position.z = 0.64; g.add(b); bubs.push(b); }
     return { g, air, glow, line, bubs, pulse: 0 };
   }
-  const domes = [makeDome(), makeDome()];
+  const domes = [makeDome(), makeDome(), makeDome()];
   function drawDome(o, cp, alpha) {
-    if (!cp || cp.surface || alpha <= 0.01 || !near(cp.y)) { o.g.visible = false; return; }
+    if (!cp || cp.surface || alpha <= 0.01 || !near(cp.y)) { o.g.visible = false; o.n = -1; return; }
+    if (o.n !== cp.n) { o.n = cp.n; o.pulse = 0; }
     o.g.visible = true;
     o.g.position.set(0, cp.y, 0);
     o.pulse = Math.max(0, o.pulse - time_dt * 1.2);
@@ -553,6 +565,9 @@ function createRenderer(THREE, canvas, ctx, sim) {
   // letting go: a kick of bubbles, and the camera turns to look up the shaft
   R.onEscape = () => { for (let i = 0; i < 5; i++) bubble(sim.diver.x + (Math.random() - 0.5) * 0.5, sim.diver.y - 0.2 - i * 0.12, 0.12 + Math.random() * 0.14); R.burst(sim.diver.x, sim.diver.y - 0.3, [0.95, 0.95, 0.9], 10, 2.2, 0.7, 1.5); };
   R.onBank = () => { domes[0].pulse = 1; R.flash(0.16, [1, 0.92, 0.7]); };
+  // a pocket claimed on the way down: it lights up as the diver passes through
+  R.onCheckpoint = () => { for (const o of domes) if (o.n === sim.cp.n) o.pulse = 1.2; R.flash(0.12, [1, 0.95, 0.8]); R.burst(sim.diver.x, sim.diver.y + 0.3, [1, 0.96, 0.8], 24, 3, 1, 1.6); };
+  R.onReveal = (x, y) => { R.burst(x, y, [1, 0.9, 0.6], 12, 1.8, 0.8, 0.4); };
   R.onShock = (x, y) => { R.flash(0.45, [0.7, 0.92, 1]); R.burst(x, y, [0.6, 0.95, 1], 22, 4, 0.9, 0); shockT = 0.5; };
   R.onSteal = (x, y) => { R.burst(x, y, [1, 0.8, 0.4], 26, 3.5, 1.1, -0.6); R.flash(0.18, [1, 0.7, 0.5]); };
   R.resetRun = () => { death = null; st.fade = 0; diver.visible = true; ovU.close.value = 0; camPush = 0; };
@@ -560,7 +575,8 @@ function createRenderer(THREE, canvas, ctx, sim) {
   const _eye = new THREE.Vector3();
   function cameraTarget(S) {
     const d = S.diver;
-    if (S.state === GS.READY) return d.y + viewH * 0.1; // the surface sits below the title
+    if (S.state === GS.READY && S.cp.surface) return d.y + viewH * 0.1; // the surface sits below the title
+    if (S.state === GS.READY) return d.y - viewH * 0.16; // a saved checkpoint: the diver between the title and the hint
     if (S.state === GS.POCKET || S.state === GS.BANKING) return d.y - viewH * 0.14; // the next dive's treasure in view
     if (S.state === GS.ESCAPING) return d.y + viewH * 0.06; // home is up there; the chase stays in view below
     return d.y - viewH * 0.2; // diving: the diver rides in the upper third, you see what is coming
@@ -569,7 +585,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
   R.render = function (dt, S) {
     time += dt; time_dt = Math.max(1e-3, dt); frame++;
     const d = S.diver, m = S.mon, a = m.attack, state = S.state, playing = S.active();
-    const idle = state === GS.READY || state === GS.POCKET || (state === GS.BANKING && S.bank && S.bank.phase === 'bank');
+    const idle = state === GS.READY || state === GS.POCKET || state === GS.BANKING;
     const o2 = clamp(S.o2 / CFG.O2.max, 0, 1), grace = S.grace >= 0;
     const depthM = S.depthM();
     if (death) death.t += dt;
@@ -595,13 +611,16 @@ function createRenderer(THREE, canvas, ctx, sim) {
     // the world, from pools
     const W = S.world;
     rocks.sync(W.rocks, S); treasures.sync(W.treasures, S); jellies.sync(W.jellies, S); ventPool.sync(W.vents, S);
-    drawDome(domes[0], S.cp, 1);
-    drawDome(domes[1], S.cpPrev, S.bank ? 1 - clamp(S.bank.t / S.bank.dur, 0, 1) : 0);
+    // the claimed checkpoint glows; the next pocket below waits, dim, until it is reached
+    const P = W.pockets, n0 = S.cp.n;
+    drawDome(domes[0], P[n0], 1);
+    drawDome(domes[1], P[n0 + 1], 0.45);
+    drawDome(domes[2], n0 > 0 ? P[n0 - 1] : null, 0.55);
 
     // ---- diver
     diver.position.x = d.x; diver.position.y = d.y + (idle ? Math.sin(time * 1.6) * 0.08 : 0);
     // head down while diving (and gliding to the next pocket), head up while escaping or resting
-    const down = state === GS.DIVING || (state === GS.BANKING && S.bank && S.bank.phase === 'transfer') || (death && death.cause !== 'oxygen' && d.vy < 0);
+    const down = state === GS.DIVING || (death && death.cause !== 'oxygen' && d.vy < 0);
     let wantRot = (down ? Math.PI : 0) + (down ? -1 : 1) * d.vx * 0.05;
     shockT = Math.max(0, shockT - dt);
     if (d.stun > 0) wantRot += Math.sin(time * 38) * 0.3 * (d.stun / CFG.SHOCK.stun);

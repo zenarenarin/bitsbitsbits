@@ -8,13 +8,16 @@ const MAXT = 420;
 
 // rd: reaction time; wrong: chance to misread an attack; greed: treasure appetite (0..1)
 // margin: seconds of spare air it keeps before turning back; target: haul it is happy to bank
+// carry: pockets it carries a haul past before banking at the next one (0 = banks at the first)
 // vents: uses air vents; wait: pause in the pocket; farm: escapes after `farm` seconds every dive
 // still: never steers; never: never lets go
 const ARCH = {
-  survivor:  { rd: 0.15, wrong: 0.03, greed: 0.4, margin: 9, target: 120, vents: true, wait: 0.3 },
-  skilled:   { rd: 0.12, wrong: 0.0, greed: 0.8, margin: 4, target: 600, vents: true, wait: 0.25 },
-  greedy:    { rd: 0.16, wrong: 0.05, greed: 1, margin: 1.2, target: 1e9, vents: true, wait: 0.2 },
-  novice:    { rd: 0.32, wrong: 0.2, greed: 0.6, margin: 6, target: 250, vents: true, wait: 0.6, misjudge: 4 },
+  survivor:  { rd: 0.15, wrong: 0.03, greed: 0.4, margin: 9, target: 120, vents: true, wait: 0.3, carry: 0 },
+  skilled:   { rd: 0.12, wrong: 0.0, greed: 0.8, margin: 4, target: 600, vents: true, wait: 0.25, carry: 1 },
+  greedy:    { rd: 0.16, wrong: 0.05, greed: 1, margin: 1.2, target: 1e9, vents: true, wait: 0.2, carry: 9 },
+  human:     { rd: 0.24, wrong: 0.1, greed: 0.7, margin: 5, target: 500, vents: true, wait: 0.4, misjudge: 2, carry: 1 },
+  humanGreedy: { rd: 0.24, wrong: 0.1, greed: 1, margin: 2, target: 1e9, vents: true, wait: 0.3, misjudge: 2, carry: 9 },
+  novice:    { rd: 0.32, wrong: 0.2, greed: 0.6, margin: 6, target: 250, vents: true, wait: 0.6, misjudge: 4, carry: 0 },
   noVents:   { rd: 0.15, wrong: 0.03, greed: 0.7, margin: 3, target: 1e9, vents: false, wait: 0.3 },
   lastGasp:  { rd: 0.12, wrong: 0.0, greed: 0.7, margin: -1.5, target: 1e9, vents: true, wait: 0.2 },
   farmer:    { rd: 0.15, wrong: 0.03, greed: 1, margin: 9, target: 1e9, vents: true, wait: 0.15, farm: 1.4 },
@@ -59,6 +62,8 @@ function makeBot(s, A, rng, G) {
     const spare = s.o2s() + (s.grace >= 0 ? s.grace : 0) - s.retS() - b.misj;
     if (spare < A.margin) return false;
     if (dv.haul >= A.target) return false;
+    // bank at a pocket just crossed once it has carried the haul far enough
+    if (A.carry != null && dv.haul > 0 && dv.held > A.carry && s.cp.y - d.y < 1.5) return false;
     return true;
   }
   function decide() {
@@ -123,7 +128,7 @@ function makeBot(s, A, rng, G) {
   }
   const bot = function (t) {
     const d = s.diver;
-    if (s.state === GS.READY || s.state === GS.POCKET) {
+    if (s.state === GS.READY || s.state === GS.POCKET || s.state === GS.DOWN) {
       if (s.state !== b.lastState) { b.pocketT = t; b.misj = A.misjudge ? (rng() * 2 - 1) * A.misjudge : 0; }
       b.lastState = s.state;
       return { tx: d.x, hold: t - b.pocketT >= A.wait };
@@ -153,6 +158,7 @@ function makeBot(s, A, rng, G) {
 
 // One input frame for the sim: the same rules the game's pointer handler follows.
 function applyInput(s, out, held) {
+  if (out.hold && !held && s.state === GS.DOWN) s.respawn();
   if (out.hold && !held && (s.state === GS.READY || s.state === GS.POCKET)) s.beginDive();
   if (!out.hold && s.state === GS.DIVING) s.escape();
   if (s.state !== GS.BANKING) s.steer(out.tx - s.diver.nudge);
@@ -164,7 +170,7 @@ function play(arch, seed, trace) {
   s.reset(seed);
   const bot = makeBot(s, A, rng, G);
   let t = 0, held = false, minO2Bank = 101, o2AtRelease = [];
-  const counts = { shocks: 0, steals: 0, dodges: 0, near: 0, vents: 0, banks: 0, turnBack: 0, gasp: 0 };
+  const counts = { deaths: { monster: 0, oxygen: 0, jelly: 0 }, shocks: 0, steals: 0, dodges: 0, near: 0, vents: 0, banks: 0, turnBack: 0, gasp: 0 };
   while (t < MAXT && s.state !== GS.OVER) {
     const out = bot(t);
     const wasDiving = s.state === GS.DIVING;
@@ -174,32 +180,34 @@ function play(arch, seed, trace) {
     for (const e of s.drain()) {
       if (e.type === 'bank') { counts.banks++; minO2Bank = Math.min(minO2Bank, s.o2); }
       if (e.type === 'shock') counts.shocks++;
+      if (e.type === 'death') counts.deaths[e.cause]++;
       if (e.type === 'steal') counts.steals++;
       if (e.type === 'vent') counts.vents++;
       if (e.type === 'turnBack') counts.turnBack++;
       if (e.type === 'gasp') counts.gasp++;
       if (trace && !['collect', 'mstate', 'hunting'].includes(e.type)) console.log(t.toFixed(2), s.state.padEnd(8), 'y', s.diver.y.toFixed(1), 'o2', s.o2.toFixed(0), 'haul', s.dive.haul, e.type, e.kind || e.cause || e.to || '', e.phase || '', e.margin != null ? e.margin.toFixed(2) : '', e.amount || e.haul || '');
     }
-    if (s.state === GS.BANKING && s.bank && s.bank.phase === 'bank' && s.bank.t < 0.02) minO2Bank = Math.min(minO2Bank, s.bank.o2From);
+    if (s.state === GS.BANKING && s.bank && s.bank.t < 0.02) minO2Bank = Math.min(minO2Bank, s.bank.o2From);
   }
-  return { arch, seed, t: s.runT, cause: s.run.cause || 'timeout', run: s.run, depth: s.run.depthM, score: s.run.banked, counts, minO2Bank, o2AtRelease };
+  return { arch, seed, t: s.runT, cause: s.state === GS.OVER ? s.run.cause : 'timeout', run: s.run, exp: s.exp, depth: s.run.depthM, score: s.exp.banked, cpM: s.exp.cpM, counts, minO2Bank, o2AtRelease };
 }
 module.exports = { play, ARCH, makeBot, applyInput };
 
 if (require.main === module) {
-  if (process.argv[3]) { const r = play(process.argv[3], +process.argv[4] || 1, true); console.log(r.cause, 'depth', r.depth.toFixed(0), 'banked', r.score, 'lost', r.run.lost, 't', r.t.toFixed(1), 'cycles', r.run.banks, 'forms', r.run.forms.join(',')); process.exit(0); }
+  if (process.argv[3]) { const r = play(process.argv[3], +process.argv[4] || 1, true); console.log(r.cause, 'depth', r.depth.toFixed(0), 'cp', r.cpM.toFixed(0), 'banked', r.score, 'deaths', r.run.deaths, 't', r.t.toFixed(1), 'cycles', r.run.banks); process.exit(0); }
   const rows = [];
   for (const arch of Object.keys(ARCH)) {
-    const acc = { n: 0, t: 0, depth: 0, score: 0, lost: 0, banks: 0, dives: 0, monster: 0, oxygen: 0, jelly: 0, timeout: 0, shocks: 0, steals: 0, dodges: 0, near: 0, vents: 0, cyc: [], dive: [], esc: [], escAtk: [], minBank: 101 };
+    const acc = { n: 0, t: 0, depth: 0, cp: 0, score: 0, lost: 0, banks: 0, dives: 0, deaths: { monster: 0, oxygen: 0, jelly: 0 }, over: 0, timeout: 0, shocks: 0, steals: 0, dodges: 0, near: 0, vents: 0, cyc: [], dive: [], esc: [], escAtk: [], minBank: 101 };
     for (let i = 0; i < RUNS; i++) {
       const r = play(arch, 1000 + i);
-      acc.n++; acc.t += r.t; acc.depth += r.depth; acc.score += r.score; acc.lost += r.run.lost; acc.banks += r.run.banks; acc.dives += r.run.dives;
-      acc[r.cause]++; acc.shocks += r.run.shocks; acc.steals += r.run.steals; acc.dodges += r.run.dodges; acc.near += r.run.nearMisses; acc.vents += r.run.vents;
+      acc.n++; acc.t += r.t; acc.depth += r.depth; acc.cp += r.cpM; acc.score += r.score; acc.lost += r.run.lost; acc.banks += r.run.banks; acc.dives += r.run.dives;
+      if (r.cause === 'timeout') acc.timeout++; else acc.over++;
+      for (const k in r.counts.deaths) acc.deaths[k] += r.counts.deaths[k]; acc.shocks += r.run.shocks; acc.steals += r.run.steals; acc.dodges += r.run.dodges; acc.near += r.run.nearMisses; acc.vents += r.run.vents;
       acc.cyc.push(...r.run.cycleS); acc.dive.push(...r.run.diveS); acc.esc.push(...r.run.escapeS); acc.escAtk.push(...r.run.escAttacks);
       acc.minBank = Math.min(acc.minBank, r.minO2Bank);
     }
     const f = v => (v / acc.n).toFixed(1), avg = a => a.length ? (a.reduce((p, q) => p + q, 0) / a.length).toFixed(1) : '-';
-    rows.push({ arch, runS: f(acc.t), depthM: f(acc.depth), banked: f(acc.score), lost: f(acc.lost), banks: f(acc.banks), dives: f(acc.dives), monster: acc.monster, oxygen: acc.oxygen, jelly: acc.jelly, timeout: acc.timeout, shocks: f(acc.shocks), steals: f(acc.steals), dodges: f(acc.dodges), near: f(acc.near), vents: f(acc.vents), diveS: avg(acc.dive), escS: avg(acc.esc), cycleS: avg(acc.cyc), escAtk: avg(acc.escAtk), minO2Bank: acc.minBank.toFixed(0) });
+    rows.push({ arch, runS: f(acc.t), depthM: f(acc.depth), cpM: f(acc.cp), banked: f(acc.score), banks: f(acc.banks), dives: f(acc.dives), over: acc.over, timeout: acc.timeout, mon: acc.deaths.monster, o2: acc.deaths.oxygen, jel: acc.deaths.jelly, shocks: f(acc.shocks), steals: f(acc.steals), dodges: f(acc.dodges), near: f(acc.near), vents: f(acc.vents), diveS: avg(acc.dive), escS: avg(acc.esc), cycleS: avg(acc.cyc), escAtk: avg(acc.escAtk), minO2Bank: acc.minBank.toFixed(0) });
   }
   console.table(rows);
 }

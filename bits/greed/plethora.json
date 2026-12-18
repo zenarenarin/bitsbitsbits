@@ -3,7 +3,7 @@
   "runtime": "plethora-bit@2",
   "entry": "main.js",
   "title": "GREED",
-  "description": "Hold to dive, let go to escape. Dive from a safe air pocket into an endless shaft of pearls, relics and abyssal treasure while your tank drains and the creature below takes an interest. Let go and race back up to the pocket to bank your haul, then dive again from deeper. Jellyfish shock you, it lunges, sweeps, pulls and steals, and everything can be dodged. Die below and you lose what you carried.",
+  "description": "Hold to dive, let go to escape. An endless expedition down a shaft of safe air pockets. Dive for pearls, relics and abyssal treasure while your air drains and the predator below grows interested, then let go and race back to your deepest pocket to bank the haul. Pockets you reach become checkpoints, so every dive starts deeper. Jellies shock, the predator lunges, sweeps, pulls and steals, and everything can be dodged. Lose a dive and you lose only what you carried; lose three and the expedition ends with everything you banked.",
   "tags": [
     "arcade",
     "one-touch",

@@ -38,13 +38,9 @@ function hashStr(s) {
 }
 const dailySeed = d => { const t = d || new Date(); return hashStr('greed-' + t.getUTCFullYear() + '-' + (t.getUTCMonth() + 1) + '-' + t.getUTCDate()); };
 
-// ---- 01_sim.js ----
+// ---- 01_config.js ----
 // =====================================================================
-// Simulation: dive-and-escape cycles in an endless shaft. Hold to dive,
-// release to escape back up to the last safe air pocket, bank the haul,
-// and start again from a deeper pocket. No rendering, no DOM: it runs
-// headless in node for the playtest bots (dev/bots.js) and the checks in
-// dev/scenarios.js and dev/fairness.js.
+// Configuration and shared definitions. Every tuning number lives here.
 // World units: x across (-HALF_W..HALF_W), y up (0 = surface), 1 u = 2 m.
 // =====================================================================
 const CFG = {
@@ -55,15 +51,31 @@ const CFG = {
   // escaping: faster than the dive, so a dive of t seconds costs about 0.7 t to undo
   RISE: { v: 6.2, acc: 12 },
   STEER: { maxV: 9.5, accel: 70, k: 10 },
-  // oxygen: one tank lasts 40 s of diving and escaping together
-  O2: { max: 100, tankS: 40, graceS: 2, vent: 20, ventCool: 15, ventR: 0.8, refillS: 0.7, warnS: 3.5 },
-  // checkpoints: how far each successful cycle moves the safe pocket down
-  CP: { minAdv: 8, maxAdv: 36, frac: 0.55, bankS: 0.9, falseStart: 3 },
-  GEN: { chunk: 6, look: 46 },
-  FORM: { ahead: 21, gap: [1.15, 1.7], first: 2.7 },
-  ZONES: [{ name: 'SHALLOW', m: 0 }, { name: 'TWILIGHT', m: 150 }, { name: 'MIDNIGHT', m: 450 }, { name: 'ABYSS', m: 900 }, { name: 'HADAL', m: 1500 }],
-  STREAK: { window: 3.2, tiers: [[5, 2], [3, 1.5]] },
-  NEAR_BONUS: 20, NEAR_MARGIN: 0.5,
+  // oxygen: one tank lasts 40 s of diving and escaping together; vents give a fifth back
+  O2: { max: 100, tankS: 40, graceS: 3, vent: 20, ventCool: 15, ventR: 0.8, refillS: 0.7, warnS: 3.5, critF: 0.25 },
+  // persistent checkpoints: fixed air pockets down the shaft, further apart the deeper they lie.
+  // gap(n) = min(max, first + step * n) units, +-jitter; long gaps always carry vents
+  POCKET: { first: 26, step: 8, max: 88, jitter: 0.08, clearUp: 3.8, clearDown: 3.4, bankS: 0.9, falseStart: 3, noAttack: 3.4, ventGap: 44, ventEvery: 30 },
+  // an expedition survives this many failed dives; the last one ends it
+  LIVES: 3,
+  GEN: { chunk: 6, look: 46, formLag: 12 },
+  // formations: gaps between them in seconds of diving
+  FORM: { gap: [1.15, 1.7], first: 2.4 },
+  // depth bands; mult is the transparent depth bonus on treasure found there
+  ZONES: [
+    { name: 'SHALLOW', m: 0, mult: 1 }, { name: 'TWILIGHT', m: 150, mult: 1.25 }, { name: 'MIDNIGHT', m: 450, mult: 1.5 },
+    { name: 'ABYSS', m: 900, mult: 2 }, { name: 'HADAL', m: 1500, mult: 2.5 }
+  ],
+  // collection streak: consecutive pieces within the window; multiplier tiers up to the cap
+  STREAK: { window: 3.2, tiers: [[15, 3], [10, 2.5], [5, 2], [3, 1.5]] },
+  // skill: fixed, explained bonuses (scaled by the depth multiplier where noted)
+  SKILL: { precision: 10, precisionR: 0.55, dodge: 25, near: 15, nearMargin: 0.5, chain: 0.5, opening: 10, openingS: 2.5 },
+  // escape bonus, as shares of the haul brought home
+  ESCAPE: { clean: 0.1, cleanMinS: 1.5, pursuit: 0.15, held: 0.1, heldMax: 0.3 },
+  // the rare trove: offered after 3-5 qualifying cycles (seeded), never on top of the diver
+  RARE: { min: 3, max: 5 },
+  // hidden caches glow only once the diver comes close
+  CACHE: { reveal: 3.6 },
   // an ordinary jellyfish shocks: a short loss of control and a lot of air
   SHOCK: { stun: 0.5, o2: 22, invuln: 1.2, knock: 3.6, opening: 1.8 },
   LETHAL: { m: 600, p: 0.07 },
@@ -71,7 +83,9 @@ const CFG = {
   // predator geometry in world units around its mouth (the group is drawn at 0.72 scale)
   M: {
     jaw: 2.35, jawLo: 3.3, jawHi: 0.4, dome: [5.4, 4.9], domeDy: 7.16, suckHalf: 1.15,
-    firstEyeS: 2.5, sweepM: 150, suckM: 450, minGap: 7.5, guardGap: 3.4, restGap: 22
+    firstEyeS: 2.5, sweepM: 150, suckM: 450, minGap: 7.5, guardGap: 3.4, restGap: 22,
+    // deeper: shorter (still readable) telegraphs and shorter recoveries
+    teleMin: 0.8, recMin: 0.7, deepM: 1500
   }
 };
 const TREASURE = {
@@ -79,21 +93,24 @@ const TREASURE = {
   relic: { score: [50, 100], interest: 10, r: 0.55 },
   abyssal: { score: [150, 300], interest: 26, r: 0.62 }
 };
-const GS = { READY: 'READY', POCKET: 'POCKET', DIVING: 'DIVING', ESCAPING: 'ESCAPING', BANKING: 'BANKING', DYING: 'DYING', OVER: 'GAME_OVER' };
+// game states. DOWN: a dive was lost but the expedition goes on; OVER: the expedition has ended
+const GS = { READY: 'READY', POCKET: 'POCKET', DIVING: 'DIVING', ESCAPING: 'ESCAPING', BANKING: 'BANKING', DYING: 'DYING', DOWN: 'DOWN', OVER: 'GAME_OVER' };
 const GS_NEXT = {
   READY: ['DIVING'], POCKET: ['DIVING'], DIVING: ['ESCAPING', 'DYING'],
-  ESCAPING: ['BANKING', 'POCKET', 'DYING'], BANKING: ['POCKET'], DYING: ['GAME_OVER'], GAME_OVER: ['READY']
+  ESCAPING: ['BANKING', 'POCKET', 'DYING'], BANKING: ['POCKET'], DYING: ['DOWN', 'GAME_OVER'], DOWN: ['POCKET'], GAME_OVER: []
 };
 // the predator's behavioural states
 const MS = {
   RESTING: 'RESTING', DORMANT: 'DORMANT', STALKING: 'STALKING', HUNTING: 'HUNTING', GUARDING: 'GUARDING',
   APPROACHING: 'APPROACHING', ATTACKING: 'ATTACKING', RECOVERING: 'RECOVERING', PURSUING: 'PURSUING'
 };
-const FORMS = ['SAFE', 'SPLIT', 'DANGER', 'DEEP', 'CHAIN', 'BAIT', 'VENT'];
+const FORMS = ['SAFE', 'SPLIT', 'DANGER', 'CHAIN', 'DEEP', 'BAIT', 'CACHE', 'VENT', 'TROVE'];
 
 const metresAt = y => Math.max(0, (CFG.START_Y - y) * CFG.M_PER_U);
 const fallSpeed = m => lerp(CFG.DIVE.v0, CFG.DIVE.vMax, smooth(m / CFG.DIVE.rampM));
 const zoneAt = m => { let z = 0; for (let i = 0; i < CFG.ZONES.length; i++) if (m >= CFG.ZONES[i].m) z = i; return z; };
+const depthMult = m => CFG.ZONES[zoneAt(m)].mult;
+const streakMult = n => { for (const [k, v] of CFG.STREAK.tiers) if (n >= k) return v; return 1; };
 
 // ---------------------------------------------------------------------
 // Jellyfish geometry: one place defines the hitbox, the drawing follows it.
@@ -105,18 +122,64 @@ function jellyCover(j) {
   const hw = j.ampX + (JELLY.bellR * j.s) + CFG.DIVER_R + JELLY.push + (j.deadly ? 0.2 : 0);
   return { x0: j.x0 - hw, x1: j.x0 + hw, yTop: j.y0 + j.ampY + (JELLY.bellDy + JELLY.bellR) * j.s + CFG.DIVER_R, yBot: j.y0 - j.ampY + JELLY.tentBot * j.s - CFG.DIVER_R };
 }
+// a jellyfish's position at time t (shared by the sim, the renderer and the bots)
+function jellyPosAt(j, t, out) {
+  out = out || {};
+  let x;
+  if (j.cross) {
+    // bounce across the column
+    const span = 2 * (CFG.HALF_W - 0.5), u = ((j.x0 + CFG.HALF_W - 0.5) + j.vx * t) % (2 * span);
+    const p = u < 0 ? u + 2 * span : u;
+    x = -(CFG.HALF_W - 0.5) + (p < span ? p : 2 * span - p);
+  } else x = j.x0 + j.ampX * Math.sin(j.fx * t + j.ph);
+  out.x = x + j.push;
+  out.y = j.y0 + j.ampY * Math.sin(j.fy * t + j.ph2);
+  return out;
+}
+// distance from a point to a jellyfish's live hitbox (negative = inside)
+function jellyDist(j, p, x, y) {
+  const s = j.s;
+  const bell = Math.hypot(x - p.x, y - (p.y + JELLY.bellDy * s)) - JELLY.bellR * s;
+  const cy = clamp(y, p.y + JELLY.tentBot * s, p.y + JELLY.tentTop * s);
+  const tent = Math.hypot(x - p.x, y - cy) - JELLY.tentR * s;
+  return Math.min(bell, tent);
+}
 
-// ---------------------------------------------------------------------
-// The shaft. One seed fixes the rock and the jellyfish; treasure and air
-// vents are laid out per dive by the simulation (they answer the diver).
-// ---------------------------------------------------------------------
-function createWorld(seed) {
-  const rng = makeRng(seed);
-  const W = { seed, rocks: [], treasures: [], jellies: [], vents: [], nid: 1 };
-  const G = { front: -2, nextRock: -12 - rng.range(0, 4), lastSide: rng.sign(), nextJelly: -20 - rng.range(0, 6) };
+// ---- 02_world.js ----
+// =====================================================================
+// WorldGenerator: the endless shaft. One seed fixes everything in it:
+// the safe pockets (persistent checkpoints), rock, jellyfish, treasure
+// formations and air vents. Generation runs chunk by chunk, always in the
+// same order, so a seed always builds the same world however it is played,
+// and an expedition can be rebuilt from its seed plus what was collected.
+// =====================================================================
+function createWorld(seed, collected) {
+  const rng = makeRng(seed);                          // rock and jellyfish
+  const frng = makeRng((seed ^ 0x51ED270B) >>> 0);    // treasure formations and vents
+  const prng = makeRng((seed ^ 0x2545F491) >>> 0);    // pocket spacing
+  const W = { seed, rocks: [], treasures: [], jellies: [], vents: [], pockets: [], nid: 1, collected: collected || new Set(), troveN: 0 };
+  const G = { front: -2, nextRock: -12 - rng.range(0, 4), lastSide: rng.sign(), nextJelly: -20 - rng.range(0, 6), pocketY: CFG.START_Y };
   W.G = G;
   const id = () => W.nid++;
   W.id = id;
+
+  // ---- safe pockets: the persistent checkpoints --------------------------------------
+  W.pockets.push({ n: 0, y: CFG.START_Y, surface: true, gap: 0 });
+  function genPockets(toY) {
+    const P = CFG.POCKET;
+    while (G.pocketY > toY) {
+      const n = W.pockets.length;
+      const gap = Math.min(P.max, P.first + P.step * (n - 1)) * (1 + prng.range(-P.jitter, P.jitter));
+      G.pocketY -= gap;
+      W.pockets.push({ n, y: G.pocketY, surface: false, gap });
+    }
+  }
+  W.pocket = n => W.pockets[n];
+  // the pocket above a point, and the next one below it
+  W.pocketAbove = y => { let p = W.pockets[0]; for (const q of W.pockets) { if (q.y >= y) p = q; else break; } return p; };
+  W.pocketBelow = y => { for (const q of W.pockets) if (q.y < y) return q; return null; };
+  const inBand = (y, m) => W.pockets.some(p => !p.surface && y < p.y + CFG.POCKET.clearUp + (m || 0) && y > p.y - CFG.POCKET.clearDown - (m || 0));
+  W.inPocketBand = inBand;
 
   // ---- free lanes: where can a diver be, and can it get there in time? ----
   function blockedAt(y, extra) {
@@ -164,7 +227,8 @@ function createWorld(seed) {
     if (j.cross) return Math.abs(y - j.y0) > 1.4 + m;
     const c = j.cov; return x < c.x0 - m || x > c.x1 + m || y > c.yTop + m || y < c.yBot - m;
   });
-  W.treasureClear = (x, y, m) => W.treasures.every(t => t.taken || Math.hypot(t.x - x, t.y - y) > m);
+  // formations only ever see other formations (taken or not), so what was collected never changes the layout
+  W.treasureClear = (x, y, m, all) => W.treasures.every(t => (t.trove && !all) || Math.hypot(t.x - x, t.y - y) > m);
   W.ventClear = (x, y, m) => W.vents.every(v => Math.hypot(v.x - x, v.y - y) > v.r + m);
 
   // ---- rock formations ---------------------------------------------------------
@@ -260,150 +324,41 @@ function createWorld(seed) {
       G.nextJelly -= rng.range(spacing[0], spacing[1]) + (made === 0 ? -2 : 0);
     }
   }
-
-  W.gen = function (toY) {
-    while (G.front > toY) {
-      const y0 = G.front, y1 = y0 - CFG.GEN.chunk;
-      genRocks(y0, y1); genJellies(y0, y1);
-      G.front = y1;
-    }
-  };
   // a safe pocket is a clear chamber: nothing solid or stinging around it
-  W.clearAround = function (y) {
-    const keepR = [], keepJ = [];
-    for (const b of W.rocks) { if (b.y - b.r < y + 2.6 && b.y + b.r > y - 2.8) b.dead = true; else keepR.push(b); }
-    for (const j of W.jellies) { const c = j.cov; if (c.yBot < y + 2.6 && c.yTop > y - 3.4 || j.cross && Math.abs(j.y0 - y) < 4) j.dead = true; else keepJ.push(j); }
-    W.rocks = keepR; W.jellies = keepJ;
-  };
-  W.cull = function (aboveY) {
-    for (const k of ['rocks', 'treasures', 'jellies', 'vents']) {
-      const keep = [];
-      for (const e of W[k]) { if (e.y0 != null ? e.y0 - 2 > aboveY : e.y > aboveY) e.dead = true; else keep.push(e); }
-      W[k] = keep;
+  function clearPockets(yTop, yBot) {
+    const P = CFG.POCKET;
+    for (const p of W.pockets) {
+      if (p.surface || p.y > yTop + 10 || p.y < yBot - 10) continue;
+      const y = p.y;
+      W.rocks = W.rocks.filter(b => { const hit = b.y - b.r < y + P.clearUp && b.y + b.r > y - (P.clearDown - 0.6); if (hit) b.dead = true; return !hit; });
+      W.jellies = W.jellies.filter(j => { const c = j.cov; const hit = (c.yBot < y + P.clearUp && c.yTop > y - P.clearDown) || (j.cross && Math.abs(j.y0 - y) < 4); if (hit) j.dead = true; return !hit; });
     }
-  };
-  return W;
-}
-
-// ---------------------------------------------------------------------
-function createSim() {
-  const S = { state: GS.READY, events: [] };
-  let W, brng, frng;
-  const emit = (type, data) => { S.events.push(Object.assign({ type }, data || {})); };
-  S.drain = () => { const e = S.events; S.events = []; return e; };
-  const O2RATE = CFG.O2.max / CFG.O2.tankS;
-  S.O2RATE = O2RATE;
-
-  S.reset = function (seed, mode) {
-    W = S.world = createWorld(seed);
-    brng = makeRng((seed ^ 0x9E3779B9) >>> 0);
-    frng = makeRng((seed ^ 0x51ED270B) >>> 0);
-    S.seed = seed; S.mode = mode || 'free';
-    S.state = GS.READY; S.t = 0; S.runT = 0; S.events = []; S.dyingT = 0;
-    S.cp = { y: CFG.START_Y, n: 0, surface: true };
-    S.cpPrev = null;
-    S.diver = { x: 0, y: CFG.START_Y, vx: 0, vy: 0, tx: 0, nudge: 0, facing: 1, maxDepth: 0, stun: 0, invuln: 0 };
-    S.o2 = CFG.O2.max; S.grace = -1; S.breathT = 0;
-    S.bank = null;
-    S.run = {
-      banked: 0, lost: 0, score: 0, depthM: 0, dives: 0, banks: 0, falseStarts: 0, bestHaul: 0,
-      count: { pearl: 0, relic: 0, abyssal: 0 }, collected: 0, vents: 0, ventsMissed: 0,
-      attacks: 0, dodges: 0, nearMisses: 0, steals: 0, stolen: 0, shocks: 0, guards: 0,
-      cause: null, graceUsed: 0, graceSaves: 0, cycleS: [], diveS: [], escapeS: [], escAttacks: [], forms: []
-    };
-    S.mon = {
-      x: 0, y: CFG.START_Y - 30, vx: 0, state: MS.RESTING, t: 0, dur: 0, aggr: 0, hunting: false,
-      eye: 0, attack: null, lastType: null, chain: 0, wanderX: 0, wanderT: 0, hideT: 0,
-      jitter: 0, lastVxSign: 0, laneX: 0, dodgeBias: 0, encounters: 0, retry: 0, opening: 0,
-      pursuit: 0, guard: null, loot: 0, minGap: CFG.M.minGap, lastAtkT: -99, prevType: null
-    };
-    S.flow = { x: 0, pull: 0 };
-    S.lastFirst = null;
-    W.gen(S.cp.y - CFG.GEN.look);
-    prepareDive();
-  };
-  function go(to) {
-    if (S.state === to) return true;
-    if (!(GS_NEXT[S.state] || []).includes(to)) return false;
-    const from = S.state; S.state = to; emit('state', { from, to });
-    return true;
   }
-  S.active = () => S.state === GS.DIVING || S.state === GS.ESCAPING;
-  S.isPlaying = () => S.state !== GS.READY && S.state !== GS.DYING && S.state !== GS.OVER;
-  S.depthM = () => metresAt(S.diver.y);
-  S.zone = () => zoneAt(S.depthM());
-  S.o2s = () => S.o2 / O2RATE;
-  // seconds of air the way home costs from here, and as a fraction of the tank (the gauge's notch)
-  S.retS = () => Math.max(0, S.cp.y - S.diver.y) / CFG.RISE.v;
-  S.retFrac = () => clamp(S.retS() * O2RATE / CFG.O2.max, 0, 1);
-  S.haul = () => S.dive.haul;
-  S.score = () => S.run.banked;
-  S.steer = function (tx) { S.diver.tx = clamp(tx + S.diver.nudge, -CFG.HALF_W, CFG.HALF_W); };
-  S.finish = function () { if (S.state === GS.DYING) go(GS.OVER); };
 
-  // ---- the cycle: hold to dive, release to escape ---------------------------------
-  S.start = S.beginDive = function () {
-    if (S.state !== GS.READY && S.state !== GS.POCKET) return false;
-    const d = S.diver, dv = S.dive;
-    d.tx = d.x; d.nudge = 0; d.vy = 0;
-    dv.started = true; dv.t = 0; dv.escT = 0; dv.startY = S.cp.y; dv.minY = S.cp.y; dv.runT0 = S.runT;
-    S.o2 = CFG.O2.max; S.grace = -1;
-    go(GS.DIVING);
-    S.run.dives++;
-    const m = S.mon;
-    m.attack = null; m.pursuit = 0; m.guard = null;
-    setMode(S.run.dives === 1 ? MS.DORMANT : MS.STALKING, brng.range(4, 7));
-    emit('dive', { n: dv.n });
-    return true;
-  };
-  S.escape = function () {
-    if (S.state !== GS.DIVING) return false; // committed once per dive
-    const dv = S.dive, m = S.mon;
-    dv.escT = 0; dv.diveS = dv.t;
-    go(GS.ESCAPING);
-    // how hard the chase is: what you carry, how far down you are, how roused it is
-    const A = m.aggr;
-    m.pursuit = dv.haul >= 30 ? 1 + (A > 0.45 ? 1 : 0) + (A > 0.72 ? 1 : 0) : (S.depthM() > 250 && dv.haul > 0 ? 1 : 0);
-    dv.pursuit0 = m.pursuit;
-    if (!m.attack) setMode(MS.PURSUING, brng.range(0.8, 1.3));
-    emit('escape', { haul: dv.haul, pursuit: m.pursuit });
-    return true;
-  };
-
-  // ---- per-dive layout: treasure formations and air vents --------------------------
-  function prepareDive() {
-    for (const t of W.treasures) t.dead = true;
-    for (const v of W.vents) v.dead = true;
-    W.treasures = []; W.vents = [];
-    const prev = S.dive;
-    S.dive = {
-      n: prev ? prev.n + 1 : 1, started: false, t: 0, escT: 0, startY: S.cp.y, minY: S.cp.y,
-      haul: 0, streak: 0, mult: 1, lastCollectT: -99, rare: 0, lastVal: 0, lastValT: -99, warned: false,
-      form: { nextY: S.cp.y - CFG.FORM.first, last: null, first: true, baitDone: false, lastVentY: S.cp.y, seq: [] }
-    };
-    genFormations(S.cp.y);
-  }
-  function value(type, m) {
+  // ---- TreasureManager: deliberate formations, each a choice ------------------------
+  const F = { nextY: CFG.START_Y - fallSpeed(0) * CFG.FORM.first, last: null, lastFirst: null, first: true, gapN: -1, baitDone: false, lastVentY: CFG.START_Y, chainN: 0 };
+  W.F = F;
+  function value(type) {
     const [lo, hi] = TREASURE[type].score;
-    const v = lerp(lo, hi, frng()) * (1 + Math.min(1, m / 1500) * 0.5);
-    return Math.max(5, Math.round(v / 5) * 5);
+    return Math.max(5, Math.round(lerp(lo, hi, frng()) / 5) * 5);
   }
-  function inLayout(x, y) { return Math.abs(x) <= CFG.HALF_W - 0.35 && y < S.cp.y - 2; }
+  function inLayout(x, y) { return Math.abs(x) <= CFG.HALF_W - 0.35 && y < CFG.START_Y - 2 && !inBand(y, 0.4); }
   function addTreasure(type, x, y, extra) {
     const r = TREASURE[type].r;
     if (!inLayout(x, y)) return null;
     if (!W.rockClear(x, y, r + 0.25) || !W.jellyClear(x, y, r + 0.12) || !W.ventClear(x, y, r + 0.4) || !W.treasureClear(x, y, 0.78)) return null;
-    const t = Object.assign({ id: W.id(), type, x, y, value: value(type, metresAt(y)), taken: false, ph: frng.range(0, TAU) }, extra || {});
+    const t = Object.assign({ id: id(), type, x, y, value: value(type), taken: false, ph: frng.range(0, TAU), zm: depthMult(metresAt(y)) }, extra || {});
     W.treasures.push(t);
     return t;
   }
   function addVent(x, y) {
     if (!inLayout(x, y) || !W.rockClear(x, y, CFG.O2.ventR + 0.4) || !W.jellyClear(x, y, CFG.O2.ventR + 0.3) || !W.treasureClear(x, y, CFG.O2.ventR + 0.5)) return null;
-    const v = { id: W.id(), x, y, r: CFG.O2.ventR, cool: 0, uses: 0, passed: false };
+    const v = { id: id(), x, y, r: CFG.O2.ventR, cool: 0, uses: 0, passed: false };
     W.vents.push(v);
     return v;
   }
-  // try a few horizontal positions for a shape; return the placed items
+  // a shape is all-or-nothing: if it does not fit, nothing of it stays
+  function undo(items) { for (const t of items) { const L = t.r === CFG.O2.ventR && t.cool != null ? W.vents : W.treasures; const i = L.indexOf(t); if (i >= 0) L.splice(i, 1); t.dead = true; } return null; }
   function tryShape(build, xs) {
     for (const x of xs) {
       const placed = build(x);
@@ -413,23 +368,24 @@ function createSim() {
   }
   const B = {
     // a tight cluster in open water: an easy, quick reward
-    SAFE(y, first) {
-      const cx0 = first ? clamp(S.diver.x + frng.range(-1, 1), -3, 3) : frng.range(-3, 3);
+    SAFE(y) {
+      const cx0 = frng.range(-3, 3);
       const n = frng.int(3, 5), rad = frng.range(0.75, 0.95), a0 = frng.range(0, TAU);
       return tryShape(cx => {
         const pts = [];
         for (let i = 0; i < n; i++) { const a = a0 + i * TAU / n; pts.push([cx + Math.cos(a) * rad, y - rad + Math.sin(a) * rad]); }
         if (!pts.every(([x, yy]) => inLayout(x, yy) && W.rockClear(x, yy, 0.7) && W.jellyClear(x, yy, 0.55))) return null;
-        return pts.map(([x, yy]) => addTreasure('pearl', x, yy)).filter(Boolean);
+        const out = pts.map(([x, yy]) => addTreasure('pearl', x, yy)).filter(Boolean);
+        return out.length >= 2 ? out : undo(out);
       }, [cx0, -cx0 * 0.5, cx0 + 1.5, cx0 - 1.5, 0]);
     },
-    // two sides, only one can be taken: pearls one way, a relic near danger the other
+    // two sides, only one can be taken: pearls one way, a relic the other
     SPLIT(y) {
       const s = frng.sign(), out = [];
       for (let i = 0; i < 3; i++) { const t = addTreasure('pearl', s * (2.7 + (i - 1) * 0.35), y - i * 0.75); if (t) out.push(t); }
       const r = addTreasure('relic', -s * 2.9, y - 0.9) || addTreasure('relic', -s * 2.3, y - 1.3);
       if (r) out.push(r);
-      return out.length >= 2 ? out : (out.forEach(kill), null);
+      return out.length >= 2 && r ? out : undo(out);
     },
     // a relic hard against a jellyfish's reach or a ledge's tip
     DANGER(y) {
@@ -442,15 +398,18 @@ function createSim() {
       for (const b of ledges) { const t = addTreasure('relic', b.x - b.ledge * (b.r + 0.72), b.y - b.r * 0.4, { danger: 'rock' }); if (t) return [t]; }
       return null;
     },
-    // a line of pearls leading down to a relic: the chain pulls you deeper
+    // a line of pearls leading down to a relic: take it all for the chain bonus
     CHAIN(y) {
       const n = frng.int(5, 7), x0 = frng.range(-3, 3), x1 = clamp(-x0 + frng.range(-1, 1), -3.4, 3.4), out = [];
-      for (let i = 0; i < n; i++) { const t = addTreasure('pearl', lerp(x0, x1, i / (n - 1)) + Math.sin(i * 1.3) * 0.25, y - i * 1.05); if (t) out.push(t); }
+      const gid = ++F.chainN;
+      for (let i = 0; i < n; i++) { const t = addTreasure('pearl', lerp(x0, x1, i / (n - 1)) + Math.sin(i * 1.3) * 0.25, y - i * 1.05, { chain: gid }); if (t) out.push(t); }
       const last = out.length ? out[out.length - 1] : null;
-      if (last) { const t = addTreasure('relic', clamp(last.x + frng.range(-0.6, 0.6), -3.6, 3.6), last.y - 1.4); if (t) out.push(t); }
-      return out.length >= 4 ? out : (out.forEach(kill), null);
+      if (last) { const t = addTreasure('relic', clamp(last.x + frng.range(-0.6, 0.6), -3.6, 3.6), last.y - 1.4, { chain: gid }); if (t) out.push(t); }
+      if (out.length < 4) return undo(out);
+      for (const t of out) t.chainN = out.length;
+      return out;
     },
-    // the deep reward: a rare piece, only where the way back is still affordable
+    // the deep reward: an abyssal piece low in the gap, far from the air above
     DEEP(y) {
       return tryShape(x => {
         const t = addTreasure('abyssal', x, y - 1.2); if (!t) return null;
@@ -460,42 +419,61 @@ function createSim() {
       }, [frng.range(-3, 3), frng.range(-3, 3), 0, 2, -2]);
     },
     // bait: a prize at the edge of the creature's territory; it guards it
-    BAIT(y, _f, dep) {
+    BAIT(y, dep) {
       const s = frng.sign(), type = dep > 30 && frng.chance(0.6) ? 'abyssal' : 'relic';
       const t = addTreasure(type, s * 2.6, y - 0.6, { bait: true }) || addTreasure(type, s * 2.2, y - 1.4, { bait: true });
       if (!t) return null;
-      S.dive.form.baitDone = true;
+      F.baitDone = true;
       return [t];
+    },
+    // a hidden cache tucked under a ledge against the wall: dark until you come close
+    CACHE(y) {
+      const ledges = W.rocks.filter(b => b.ledge && b.y < y + 2 && b.y > y - 5 && Math.abs(b.x) > CFG.WALL - 0.2);
+      for (const b of ledges) {
+        const side = b.ledge, cy = b.y - b.r - 1.5, cx = side * (CFG.HALF_W - 0.55);
+        const out = [];
+        const r = addTreasure('relic', cx, cy, { hidden: true, revealed: false }); if (!r) continue;
+        out.push(r);
+        for (const [dx, dy] of [[-side * 0.85, 0.35], [-side * 0.6, -0.75]]) { const p = addTreasure('pearl', cx + dx, cy + dy, { hidden: true, revealed: false }); if (p) out.push(p); }
+        return out;
+      }
+      return null;
     },
     // air: a vent of trapped bubbles, with a little bait around it
     VENT(y) {
-      return tryShape(x => {
-        const v = addVent(x, y - 0.6); if (!v) return null;
-        const out = [];
-        for (const dx of [-1.1, 1.1]) { const p = addTreasure('pearl', x + dx, y - 0.3); if (p) out.push(p); }
-        S.dive.form.lastVentY = v.y;
-        return out.concat([v]);
-      }, [frng.range(-3, 3), frng.range(-3, 3), 0]);
+      const xs = [frng.range(-3, 3), frng.range(-3, 3), 0, 2.5, -2.5, 1.2, -1.2, 3.4, -3.4];
+      for (const dy of [0.6, 1.8, 3.0]) {
+        const got = tryShape(x => {
+          const v = addVent(x, y - dy); if (!v) return null;
+          const out = [];
+          for (const dx of [-1.1, 1.1]) { const p = addTreasure('pearl', x + dx, y - dy + 0.3); if (p) out.push(p); }
+          F.lastVentY = v.y;
+          return out.concat([v]);
+        }, xs);
+        if (got) return got;
+      }
+      return null;
     }
   };
-  function kill(t) { const i = W.treasures.indexOf(t); if (i >= 0) W.treasures.splice(i, 1); t.dead = true; }
-  function spawnFormation(refY) {
-    const F = S.dive.form, y = F.nextY;
-    const v = fallSpeed(metresAt(y));
-    const arriveS = Math.max(0, (refY - y) / v);
-    const o2Arrive = (S.state === GS.DIVING ? S.o2s() : CFG.O2.tankS) - arriveS;
-    const retS = (S.cp.y - y) / CFG.RISE.v;
-    const spare = o2Arrive - retS; // air left on arrival after paying for the way home
-    const dep = S.cp.y - y;
+  W.forms = [];
+  function spawnFormation() {
+    const y = F.nextY, v = fallSpeed(metresAt(y));
+    const pA = W.pocketAbove(y), pB = W.pocketBelow(y);
+    // the chamber of the next pocket is kept clear: carry on below it
+    if (pB && y < pB.y + CFG.POCKET.clearUp + 1.2) { F.nextY = pB.y - CFG.POCKET.clearDown - v * CFG.FORM.first * 0.5; F.first = true; return; }
+    if (pA.n !== F.gapN) { F.gapN = pA.n; F.baitDone = false; F.lastVentY = pA.y; }
+    const dep = pA.y - y, gap = pB ? pA.y - pB.y : 60, frac = dep / gap;
     const w = {};
     if (F.first) {
-      // the first find, within a second of leaving the pocket; never the same opening twice running
-      for (const k of ['SAFE', 'CHAIN', 'SPLIT']) if (k !== S.lastFirst) w[k] = k === 'SAFE' ? 2 : 1;
+      // the first find after a pocket; never the same opening twice running
+      for (const k of ['SAFE', 'CHAIN', 'SPLIT']) if (k !== F.lastFirst && k !== F.last) w[k] = k === 'SAFE' ? 2 : 1;
     } else {
-      if (spare >= 2.5) { w.SAFE = 1.6; w.SPLIT = 1.8; w.CHAIN = 1.8; w.DANGER = 2.2; }
-      if (spare >= 4 && dep >= 22) w.DEEP = 1.4 + Math.min(1.5, dep / 60);
-      if (spare >= 4 && dep >= 9 && !F.baitDone && S.cp.n + S.dive.n > 1) w.BAIT = 1.8;
-      if (spare < 14 && spare + CFG.O2.vent / O2RATE >= 3 && F.lastVentY - y > 16) w.VENT = spare < 6 ? 6 : 2.2;
+      w.SAFE = 1.6; w.SPLIT = 1.8; w.CHAIN = 1.8; w.DANGER = 2.2;
+      if (frac >= 0.45 && dep >= 16) w.DEEP = 1.4 + Math.min(1.5, dep / 60);
+      if (dep >= 9 && !F.baitDone && pA.n + (pB ? 1 : 0) > 1) w.BAIT = 1.8;
+      if (W.rocks.some(b => b.ledge && b.y < y + 2 && b.y > y - 5 && Math.abs(b.x) > CFG.WALL - 0.2)) w.CACHE = 0.9;
+      // long gaps always carry air
+      if (gap >= CFG.POCKET.ventGap && F.lastVentY - y >= Math.min(CFG.POCKET.ventEvery, gap * 0.42) && (pB ? y - pB.y > 6 : true)) w.VENT = 40;
       if (F.last && w[F.last] && Object.keys(w).length > 1) delete w[F.last];
     }
     let bottom = null, type = null;
@@ -504,270 +482,170 @@ function createSim() {
       let tot = 0; for (const k of keys) tot += w[k];
       let r = frng() * tot, pick = keys[0];
       for (const k of keys) { r -= w[k]; if (r <= 0) { pick = k; break; } }
-      const items = B[pick](y, F.first, dep);
-      if (items && items.length) { type = pick; bottom = Math.min.apply(null, items.map(t => t.y)); }
+      const items = B[pick](y, dep);
+      if (items && items.length) { type = pick; bottom = Math.min.apply(null, items.map(t => t.y)); for (const t of items) if (t.type) t.form = pick; }
       else keys.splice(keys.indexOf(pick), 1);
     }
     if (type) {
-      if (F.first) S.lastFirst = type;
-      F.first = false; F.last = type; F.seq.push(type);
-      S.run.forms.push(type);
+      if (F.first) F.lastFirst = type;
+      F.first = false; F.last = type;
+      W.forms.push({ type, y });
       F.nextY = bottom - v * frng.range(CFG.FORM.gap[0], CFG.FORM.gap[1]);
-    } else F.nextY -= 2.5; // nothing fits here (or nothing is fair this deep): look a little further down
+    } else F.nextY -= 2.5; // nothing fits here: look a little further down
   }
-  function genFormations(refY) {
-    const F = S.dive.form;
-    let guard = 0;
-    while (F.nextY > refY - CFG.FORM.ahead && guard++ < 20) spawnFormation(refY);
+  function applyCollected(from) {
+    for (let i = from; i < W.treasures.length; i++) { const t = W.treasures[i]; if (W.collected.has(t.id)) { t.taken = true; t.gone = true; } }
   }
 
-  // ---- jellyfish positions and hitboxes --------------------------------------
-  S.jellyPosAt = function (j, t, out) {
-    out = out || {};
-    let x;
-    if (j.cross) {
-      // bounce across the column
-      const span = 2 * (CFG.HALF_W - 0.5), u = ((j.x0 + CFG.HALF_W - 0.5) + j.vx * t) % (2 * span);
-      const p = u < 0 ? u + 2 * span : u;
-      x = -(CFG.HALF_W - 0.5) + (p < span ? p : 2 * span - p);
-    } else x = j.x0 + j.ampX * Math.sin(j.fx * t + j.ph);
-    out.x = x + j.push;
-    out.y = j.y0 + j.ampY * Math.sin(j.fy * t + j.ph2);
-    return out;
+  W.gen = function (toY) {
+    genPockets(toY - 140);
+    while (G.front > toY) {
+      const y0 = G.front, y1 = y0 - CFG.GEN.chunk;
+      genRocks(y0, y1); genJellies(y0, y1);
+      clearPockets(y0, y1);
+      G.front = y1;
+      const n0 = W.treasures.length;
+      let guard = 0;
+      while (F.nextY > G.front + CFG.GEN.formLag && guard++ < 40) spawnFormation();
+      applyCollected(n0);
+    }
   };
-  S.jellyPos = (j, out) => S.jellyPosAt(j, S.t, out);
-  const _jp = {};
-  function jellyHit(j, d) {
-    const p = S.jellyPos(j, _jp), s = j.s, R = CFG.DIVER_R;
-    const bx = p.x, by = p.y + JELLY.bellDy * s;
-    if (Math.hypot(d.x - bx, d.y - by) < JELLY.bellR * s + R) return true;
-    const t0 = p.y + JELLY.tentTop * s, t1 = p.y + JELLY.tentBot * s;
-    const cy = clamp(d.y, t1, t0);
-    return Math.hypot(d.x - p.x, d.y - cy) < JELLY.tentR * s + R;
-  }
-  function shock(j) {
-    const d = S.diver, dv = S.dive, p = S.jellyPos(j, _jp), SH = CFG.SHOCK;
-    if (j.deadly) { die('jelly', { id: j.id }); return; }
-    if (d.invuln > 0) return;
-    d.stun = SH.stun; d.invuln = SH.invuln;
-    const before = S.o2;
-    S.o2 = Math.max(0, S.o2 - SH.o2);
-    d.vx = (sign(d.x - p.x) || 1) * SH.knock; d.vy *= 0.3;
-    if (dv.mult > 1) emit('streakEnd');
-    dv.streak = 0; dv.mult = 1;
-    S.mon.opening = SH.opening; // a stunned diver is an opportunity
-    S.run.shocks++;
-    emit('shock', { id: j.id, x: d.x, y: d.y, from: before, to: S.o2 });
-  }
 
-  // ---- the predator's body: jaws and skull, always solid -----------------------
-  function monsterHits(d) {
-    const m = S.mon, M = CFG.M, R = CFG.DIVER_R;
-    const dx = d.x - m.x, dy = d.y - m.y;
-    if (Math.abs(dx) < M.jaw + R && dy > -M.jawLo && dy < M.jawHi) return 'jaws';
-    const ex = dx / (M.dome[0] + R), ey = (dy + M.domeDy) / (M.dome[1] + R);
-    if (ex * ex + ey * ey < 1) return 'body';
-    const a = m.attack;
-    if (a && a.type === 'suction' && a.phase === 'execute' && Math.abs(dx) < M.suckHalf + R && dy > 0 && dy < 7) return 'suction';
-    if (a && a.type === 'sweep' && (a.phase === 'execute' || a.phase === 'hold') && a.side * (d.x - a.front) > -R) return 'sweep';
+  // ---- the rare trove: placed by the reward schedule in water nobody has seen yet ----
+  W.addTrove = function (yHint, rec) {
+    // rec given: rebuild a saved trove exactly
+    const tid = () => 10000000 + (W.troveN * 10) + (W._ti++);
+    if (rec) {
+      W._ti = 0;
+      const out = rec.items.map(it => { const t = { id: it.id, type: it.type, x: it.x, y: it.y, value: it.value, taken: W.collected.has(it.id), gone: W.collected.has(it.id), ph: it.ph || 0, zm: depthMult(metresAt(it.y)), trove: true, bait: true, form: 'TROVE' }; W.treasures.push(t); return t; });
+      W.troveN = Math.max(W.troveN, rec.k + 1);
+      return out;
+    }
+    const k = W.troveN, tr = makeRng((seed ^ (0x7F4A7C15 + k * 0x9E3779B1)) >>> 0);
+    for (let tries = 0, y = yHint; tries < 30; tries++, y -= 2.5) {
+      W.gen(y - 26);
+      if (inBand(y, 2)) continue;
+      const cx = tr.range(-2.6, 2.6), pts = [['abyssal', cx, y - 0.8], ['relic', cx - 1.1, y], ['relic', cx + 1.1, y], ['abyssal', cx + tr.range(-0.4, 0.4), y - 2.1]];
+      const ok = pts.every(([ty, x, yy]) => inLayout(x, yy) && W.rockClear(x, yy, TREASURE[ty].r + 0.35) && W.jellyClear(x, yy, TREASURE[ty].r + 0.3) && W.ventClear(x, yy, TREASURE[ty].r + 0.5) && W.treasureClear(x, yy, 0.9, true));
+      if (!ok) continue;
+      W._ti = 0;
+      const items = pts.map(([ty, x, yy]) => { const [lo, hi] = TREASURE[ty].score; return { id: tid(), type: ty, x, y: yy, value: Math.max(5, Math.round(lerp(lo, hi, tr()) / 5) * 5), ph: tr.range(0, TAU) }; });
+      const recOut = { k, items };
+      W.addTrove(0, recOut);
+      W.troveN = k + 1;
+      return recOut;
+    }
     return null;
-  }
+  };
 
-  // ---- death -------------------------------------------------------------------
-  function die(cause, extra) {
-    if (!S.active()) return;
-    const dv = S.dive;
-    S.run.cause = cause; S.run.lost = dv.haul;
-    go(GS.DYING);
-    S.dyingT = cause === 'jelly' ? 0.8 : cause === 'monster' ? 1.2 : 1.7;
-    if (S.mon.attack) S.mon.attack.phase = 'recover';
-    emit('death', Object.assign({ cause, x: S.diver.x, y: S.diver.y, lost: dv.haul }, extra || {}));
-  }
+  // everything above this line is behind the expedition for good
+  W.cull = function (aboveY) {
+    for (const k of ['rocks', 'treasures', 'jellies', 'vents']) {
+      const keep = [];
+      for (const e of W[k]) { if (e.y0 != null ? e.y0 - 2 > aboveY : e.y > aboveY) e.dead = true; else keep.push(e); }
+      W[k] = keep;
+    }
+  };
+  W.isCollected = idv => W.collected.has(idv);
+  return W;
+}
 
-  // ---- treasure, combos and the predator's interest ----------------------------
-  function collect() {
-    const d = S.diver, dv = S.dive, m = S.mon;
-    for (const t of W.treasures) {
-      if (t.taken || Math.abs(t.y - d.y) > 1.2) continue;
-      const def = TREASURE[t.type];
-      if (Math.hypot(t.x - d.x, t.y - d.y) > def.r + CFG.PICK_R) continue;
-      t.taken = true; // atomic: each object is collected once
-      dv.streak = S.runT - dv.lastCollectT <= CFG.STREAK.window ? dv.streak + 1 : 1;
-      dv.lastCollectT = S.runT;
-      let mult = 1;
-      for (const [n, k] of CFG.STREAK.tiers) if (dv.streak >= n) { mult = k; break; }
-      const pts = Math.round(t.value * mult);
-      dv.mult = mult; dv.haul += pts;
-      S.run.count[t.type]++; S.run.collected++;
-      dv.lastVal = t.value; dv.lastValT = S.runT;
-      if (t.type !== 'pearl') {
-        dv.rare++;
-        // a rare piece wakes it: the eye opens and it starts to close in
-        if (S.state === GS.DIVING && (m.state === MS.DORMANT || m.state === MS.STALKING || m.state === MS.HUNTING)) {
-          m.hideT = 0;
-          if (m.state === MS.DORMANT) setMode(MS.STALKING);
-          m.t = 0; m.dur = brng.range(1.2, 2.2);
-        }
-      }
-      if (t.bait && m.guard === t) m.guard = null;
-      emit('collect', { kind: t.type, value: t.value, pts, mult, streak: dv.streak, x: t.x, y: t.y, id: t.id, haul: dv.haul });
-    }
-    if (dv.streak > 0 && S.runT - dv.lastCollectT > CFG.STREAK.window) { if (dv.mult > 1) emit('streakEnd'); dv.streak = 0; dv.mult = 1; }
-  }
+// ---- 03_expedition.js ----
+// =====================================================================
+// Expedition data. The sim owns exactly one expedition object: it is the
+// single source of truth for persistent progress (banked score, checkpoint,
+// what was collected, lives) and the game only serialises it. Everything
+// that belongs to one dive lives in the dive object (see createDive).
+// =====================================================================
+const EXP_V = 1;
+function rareDue(seed, k) { const r = makeRng((seed ^ (0x3C6EF372 + k * 0x85EBCA6B)) >>> 0); return r.int(CFG.RARE.min, CFG.RARE.max); }
+function newExpedition(seed, mode) {
+  return {
+    v: EXP_V, seed: seed >>> 0, mode: mode || 'free', day: '',
+    banked: 0,            // banked score: only a successful escape adds to it
+    cp: 0,                // deepest activated checkpoint (pocket index)
+    cpM: 0,               // its depth in metres
+    maxM: 0,              // deepest point reached on this expedition
+    lives: CFG.LIVES,
+    collected: [],        // ids of every piece taken on this expedition (never respawns)
+    troves: [],           // rare troves placed so far, rebuilt exactly on restore
+    cycles: 0, qualifying: 0, rareSince: 0, rareDue: rareDue(seed >>> 0, 0),
+    dives: 0, deaths: 0, escapes: 0, cleanStreak: 0, bestClean: 0,
+    treasures: 0, rare: 0, dodges: 0, bestHaul: 0, over: false
+  };
+}
+// a saved expedition is only trusted when every field is sane
+function restoreExpedition(o) {
+  if (!o || typeof o !== 'object' || o.v !== EXP_V || !(o.seed >= 0)) return null;
+  const e = newExpedition(o.seed, o.mode === 'daily' ? 'daily' : 'free');
+  const num = k => { if (typeof o[k] === 'number' && isFinite(o[k]) && o[k] >= 0) e[k] = o[k]; };
+  for (const k of ['banked', 'cp', 'cpM', 'maxM', 'lives', 'cycles', 'qualifying', 'rareSince', 'rareDue', 'dives', 'deaths', 'escapes', 'cleanStreak', 'bestClean', 'treasures', 'rare', 'dodges', 'bestHaul']) num(k);
+  e.cp = Math.floor(e.cp); e.lives = Math.min(CFG.LIVES, Math.floor(e.lives));
+  e.day = typeof o.day === 'string' ? o.day : '';
+  e.over = !!o.over;
+  if (Array.isArray(o.collected)) e.collected = o.collected.filter(v => typeof v === 'number' && isFinite(v));
+  if (Array.isArray(o.troves)) e.troves = o.troves.filter(t => t && typeof t.k === 'number' && Array.isArray(t.items) && t.items.every(i => i && TREASURE[i.type] && isFinite(i.x) && isFinite(i.y) && isFinite(i.value) && isFinite(i.id)));
+  if (e.lives <= 0) e.over = true;
+  return e;
+}
 
-  // ---- oxygen and vents -------------------------------------------------------------
-  function breathe(dt) {
-    const d = S.diver, dv = S.dive;
-    S.o2 = Math.max(0, S.o2 - O2RATE * dt);
-    for (const v of W.vents) {
-      if (v.cool > 0) continue;
-      if (!v.passed && S.state === GS.DIVING && v.y > d.y + v.r + 1.2) { v.passed = true; S.run.ventsMissed++; emit('ventMissed', { id: v.id }); }
-      if (Math.hypot(v.x - d.x, v.y - d.y) < v.r + CFG.PICK_R) {
-        const before = S.o2;
-        S.o2 = Math.min(CFG.O2.max, S.o2 + CFG.O2.vent);
-        if (S.grace >= 0) S.run.graceSaves++;
-        S.grace = -1; S.breathT = 0.8;
-        v.cool = CFG.O2.ventCool; v.uses++; v.passed = true;
-        S.run.vents++;
-        emit('vent', { id: v.id, x: v.x, y: v.y, from: before, to: S.o2 });
-      }
-    }
-    // the turn-back moment: the air left is about what the way home costs
-    if (!dv.warned && S.state === GS.DIVING && S.o2s() < S.retS() + CFG.O2.warnS) { dv.warned = true; emit('turnBack'); }
-    if (S.o2 <= 0) {
-      // a short emergency window; it can only be closed by real air
-      if (S.grace < 0) { S.grace = CFG.O2.graceS; S.run.graceUsed++; emit('gasp'); }
-      S.grace -= dt;
-      if (S.grace <= 0) die('oxygen');
-    }
-    S.breathT = Math.max(0, S.breathT - dt);
-  }
+// ---------------------------------------------------------------------
+// ScoreManager: the haul is a ledger of explained parts, never a lump.
+// banked = treasure + depth bonus + combo bonus + skill bonus + escape bonus
+// ---------------------------------------------------------------------
+function createLedger() {
+  const L = { treasure: 0, depth: 0, combo: 0, skill: 0, notes: { precision: 0, dodge: 0, near: 0, chain: 0, opening: 0 } };
+  L.total = () => L.treasure + L.depth + L.combo + L.skill;
+  // a theft takes the same share of every part, so the breakdown stays honest
+  L.scale = k => {
+    const before = L.total();
+    for (const p of ['treasure', 'depth', 'combo', 'skill']) L[p] = Math.round(L[p] * k);
+    for (const n in L.notes) L.notes[n] = Math.round(L.notes[n] * k);
+    return before - L.total();
+  };
+  return L;
+}
 
-  // ---- the diver ----------------------------------------------------------------
-  function stepDiver(dt) {
-    const d = S.diver, ST = CFG.STEER, st = S.state;
-    d.stun = Math.max(0, d.stun - dt); d.invuln = Math.max(0, d.invuln - dt);
-    if (d.stun > 0) d.vx = approach(d.vx, 0, 6 * dt);
-    else d.vx = approach(d.vx, clamp((d.tx - d.x) * ST.k, -ST.maxV, ST.maxV), ST.accel * dt);
-    d.x += d.vx * dt;
-    if (Math.abs(d.vx) > 0.4) d.facing = sign(d.vx);
-    let vt = st === GS.DIVING ? -fallSpeed(S.depthM()) : st === GS.ESCAPING ? CFG.RISE.v : 0;
-    if (d.stun > 0) vt *= 0.4;
-    d.vy = approach(d.vy, vt, (st === GS.ESCAPING ? CFG.RISE.acc : CFG.DIVE.acc) * dt);
-    d.y += d.vy * dt;
-    // rocks: push out and slide toward open water, going down or coming up
-    const R = CFG.DIVER_R;
-    for (const b of W.rocks) {
-      if (Math.abs(b.y - d.y) > b.r + 1) continue;
-      const dx = d.x - b.x, dy = d.y - b.y, dist = Math.hypot(dx, dy), mm = b.r + R;
-      if (dist < mm && dist > 1e-6) {
-        const nx = dx / dist, ny = dy / dist;
-        d.x = b.x + nx * mm; d.y = b.y + ny * mm;
-        const vn = d.vx * nx + d.vy * ny;
-        if (vn < 0) { d.vx -= vn * nx; d.vy -= vn * ny; }
-        if (Math.abs(ny) > 0.2) {
-          const out = b.tip || (Math.abs(nx) > 0.15 ? sign(nx) : sign(d.x - b.x + (d.x >= 0 ? -0.01 : 0.01)));
-          d.vx += out * 14 * dt;
-          const nd = out * 4.5 * dt; d.nudge += nd; d.tx = clamp(d.tx + nd, -CFG.HALF_W, CFG.HALF_W);
-        }
-      }
-    }
-    // currents from the predator drift the steering target; the player must answer them
-    if (S.flow.x) { const nd = S.flow.x * dt; d.nudge += nd; d.tx = clamp(d.tx + nd, -CFG.HALF_W, CFG.HALF_W); }
-    if (d.x < -CFG.HALF_W) { d.x = -CFG.HALF_W; if (d.vx < 0) d.vx = 0; }
-    if (d.x > CFG.HALF_W) { d.x = CFG.HALF_W; if (d.vx > 0) d.vx = 0; }
-    if (d.y > S.cp.y) { d.y = S.cp.y; if (d.vy > 0 && st !== GS.ESCAPING) d.vy = 0; }
-    d.maxDepth = Math.max(d.maxDepth, S.depthM());
-  }
+// TEMPORARY dive data: reset for every dive, never persisted
+function createDive(n, cp) {
+  return {
+    n, started: false, t: 0, escT: 0, startY: cp.y, minY: cp.y, cpN: cp.n,
+    ledger: createLedger(), haul: 0,
+    streak: 0, mult: 1, lastCollectT: -99, rare: 0, lastVal: 0, lastValT: -99, warned: false,
+    held: 0,            // pockets passed on this dive while carrying a haul
+    shocked: false, escShocked: false, escStolen: false, escAttacks: 0, escDodges: 0,
+    openingT: 0, chains: {}, collected: 0
+  };
+}
 
-  // ---- reaching the pocket: bank, breathe, move the checkpoint down ------------------
-  function reachPocket() {
-    const d = S.diver, dv = S.dive, m = S.mon;
-    d.y = S.cp.y; d.vy = 0;
-    if (m.attack) { emit('attack', { kind: m.attack.type, phase: 'abort' }); m.attack = null; S.flow.x = 0; }
-    setMode(MS.RESTING);
-    S.grace = -1;
-    const dep = S.cp.y - dv.minY;
-    if (dv.haul === 0 && dep < CFG.CP.falseStart) {
-      // a false start: nothing to bank, no checkpoint earned
-      S.run.falseStarts++;
-      go(GS.POCKET);
-      S.o2 = CFG.O2.max;
-      prepareDive();
-      return;
-    }
-    const amount = dv.haul;
-    dv.haul = 0; // banked exactly once
-    S.run.banked += amount; S.run.banks++; S.run.bestHaul = Math.max(S.run.bestHaul, amount);
-    S.run.score = S.run.banked;
-    S.run.diveS.push(dv.diveS || 0); S.run.escapeS.push(dv.escT); S.run.cycleS.push(S.runT - dv.runT0 + CFG.CP.bankS);
-    S.run.escAttacks.push(dv.escAttacks || 0);
-    if (dv.mult > 1) emit('streakEnd');
-    dv.streak = 0; dv.mult = 1;
-    go(GS.BANKING);
-    // the next checkpoint: a share of the way you went, never less than a little
-    const adv = clamp(dep * CFG.CP.frac, CFG.CP.minAdv, CFG.CP.maxAdv);
-    const y1 = S.cp.y - adv;
-    S.bank = { t: 0, phase: 'bank', amount, o2From: S.o2, y0: S.cp.y, y1, x0: d.x, path: null, dur: clamp(0.55 + adv / 34, 0.8, 1.6) };
-    emit('bank', { haul: amount, total: S.run.banked, depthM: dep * CFG.M_PER_U, n: S.cp.n });
-  }
-  function buildPath(x0, y0, y1) {
-    const pts = []; let x = x0;
-    const n = Math.max(2, Math.ceil((y0 - y1) / 0.5));
-    for (let i = 0; i <= n; i++) {
-      const y = lerp(y0, y1, i / n);
-      let best = null, bd = Infinity;
-      for (const [a, b] of W.freeAt(y)) {
-        if (b - a < 0.55) continue;
-        const cx = clamp(x, a + 0.25, b - 0.25), dd = Math.abs(cx - x);
-        if (dd < bd) { bd = dd; best = cx; }
-      }
-      if (best != null) x = best;
-      pts.push(x);
-    }
-    for (let pass = 0; pass < 3; pass++) for (let i = 1; i < pts.length - 1; i++) pts[i] = (pts[i - 1] + pts[i] * 2 + pts[i + 1]) / 4;
-    return pts;
-  }
-  function stepBank(dt) {
-    const bk = S.bank, d = S.diver;
-    bk.t += dt;
-    if (bk.phase === 'bank') {
-      S.o2 = lerp(bk.o2From, CFG.O2.max, smooth(bk.t / CFG.O2.refillS));
-      d.vx *= Math.exp(-4 * dt); d.x += d.vx * dt;
-      if (bk.t >= CFG.CP.bankS) {
-        S.o2 = CFG.O2.max;
-        // the new pocket: cleared, and the old dive's leftovers wash away
-        W.gen(bk.y1 - CFG.GEN.look);
-        W.clearAround(bk.y1);
-        bk.path = buildPath(d.x, bk.y0, bk.y1);
-        bk.phase = 'transfer'; bk.t = 0; bk.x0 = d.x;
-        S.cpPrev = S.cp;
-        S.cp = { y: bk.y1, n: S.cp.n + 1, surface: false };
-        prepareDive();
-        emit('checkpoint', { n: S.cp.n, y: S.cp.y, depthM: metresAt(S.cp.y) });
-      }
-    } else {
-      const k = clamp(bk.t / bk.dur, 0, 1), e = k * k * (3 - 2 * k);
-      const y = lerp(bk.y0, bk.y1, e);
-      const pi = clamp((bk.y0 - y) / (bk.y0 - bk.y1) * (bk.path.length - 1), 0, bk.path.length - 1);
-      const i0 = Math.floor(pi), i1 = Math.min(bk.path.length - 1, i0 + 1);
-      const nx = lerp(bk.path[i0], bk.path[i1], pi - i0);
-      d.vx = (nx - d.x) / Math.max(dt, 1e-3); d.vy = (y - d.y) / Math.max(dt, 1e-3);
-      d.x = nx; d.y = y; d.tx = nx; d.nudge = 0;
-      d.maxDepth = Math.max(d.maxDepth, S.depthM());
-      if (k >= 1) { d.vx = 0; d.vy = 0; S.bank = null; S.cpPrev = null; W.cull(S.cp.y + 10); go(GS.POCKET); }
-    }
-  }
-
-  // ---- the predator: hidden interest + behaviour -----------------------------------
+// ---- 04_monster.js ----
+// =====================================================================
+// MonsterAI + MonsterAttackController: the predator. Hidden interest
+// (never shown, never scores), learnable behaviour, and four attacks that
+// each run anticipation -> telegraph -> execution -> recovery and can each
+// be dodged by steering. It reads the diver's line, never future input.
+// =====================================================================
+function createMonster(S, emit) {
   const M = CFG.M;
+  const W = () => S.world;
+  const brng = { range: (a, b) => S.brng.range(a, b), int: (a, b) => S.brng.int(a, b), sign: () => S.brng.sign(), chance: p => S.brng.chance(p) };
+  const rnd = () => S.brng();
+  // deeper water: shorter (still readable) telegraphs, shorter recoveries
+  const deepK = () => clamp(S.depthM() / M.deepM, 0, 1);
+  const teleK = () => lerp(1, M.teleMin, deepK());
+  const recK = () => lerp(1, M.recMin, deepK());
+  // hidden interest: what you carry, what you just took, how deep, how long since the air, how often you met
   function aggression() {
-    const m = S.mon, dv = S.dive;
-    const depth = 0.3 * clamp(S.depthM() / 1200, 0, 1);
-    const greed = 0.3 * clamp(dv.haul / 350, 0, 1) + 0.12 * clamp(dv.lastVal / 200, 0, 1) * Math.exp(-(S.runT - dv.lastValT) / 8) + 0.1 * clamp(dv.rare / 3, 0, 1);
-    const time = 0.1 * clamp(dv.t / 20, 0, 1), enc = 0.08 * clamp(m.encounters / 8, 0, 1);
+    const m = S.mon, dv = S.dive, zm = depthMult(S.depthM());
+    const depth = 0.25 * clamp(S.depthM() / 1200, 0, 1);
+    const greed = 0.25 * clamp(dv.haul / (350 * zm), 0, 1) + 0.1 * clamp(dv.lastVal / 200, 0, 1) * Math.exp(-(S.runT - dv.lastValT) / 8) + 0.08 * clamp(dv.rare / 3, 0, 1);
+    // time in dangerous territory: since the last bank, carried past pockets or not
+    const time = 0.25 * clamp(dv.t / 40, 0, 1) + 0.09 * Math.min(3, dv.held);
+    const enc = 0.06 * clamp(m.encounters / 8, 0, 1);
     return clamp(depth + greed + time + enc, 0, 1);
   }
+  // carried too long or past too many pockets: it stops giving you room
+  const frenzy = () => S.state === GS.DIVING && (S.dive.held >= 2 || S.dive.t > 50);
   function setMode(s, dur) {
     const m = S.mon; if (m.state === s && dur == null) return;
     const from = m.state; m.state = s; m.t = 0; m.dur = dur || 0;
@@ -787,14 +665,19 @@ function createSim() {
     const yTop = up ? d.y + ahead : d.y + 0.5, yBot = up ? d.y - 0.5 : d.y - ahead;
     const lo = Math.min(x0, x1) - 0.1, hi = Math.max(x0, x1) + 0.1;
     if (lo < -CFG.HALF_W - 0.01 || hi > CFG.HALF_W + 0.01) return false;
-    for (const j of W.jellies) {
+    for (const j of W().jellies) {
       if (j.cross) { const p = S.jellyPos(j, _q); if (Math.abs(p.y - (yTop + yBot) / 2) < 3.5) return false; continue; }
       const c = j.cov; if (c.x1 > lo && c.x0 < hi && c.yBot < yTop && c.yTop > yBot) return false;
     }
-    for (const b of W.rocks) if (Math.abs(b.y - (yTop + yBot) / 2) < b.r + 2.5 && b.x + b.r + CFG.DIVER_R > lo && b.x - b.r - CFG.DIVER_R < hi) return false;
+    for (const b of W().rocks) if (Math.abs(b.y - (yTop + yBot) / 2) < b.r + 2.5 && b.x + b.r + CFG.DIVER_R > lo && b.x - b.r - CFG.DIVER_R < hi) return false;
     return true;
   }
   function planAttack(type) {
+    const p = planRaw(type);
+    if (p) { p.dur.telegraph *= teleK(); p.dur.recover *= recK(); }
+    return p;
+  }
+  function planRaw(type) {
     const d = S.diver, m = S.mon, A = m.aggr, R = CFG.DIVER_R;
     const dur = { anticipate: 0.35, telegraph: 0.8, execute: 0.3, hold: 0, recover: 0.8 };
     if (type === 'lunge') {
@@ -831,7 +714,7 @@ function createSim() {
       const gx = predictX(0.5), off = CFG.STEAL.r + R + 0.55;
       // the ring must close in open water, not at the mouth of the pocket
       const gyEst = d.y + d.vy * (dur.anticipate + lerp(0.95, 0.75, A) + 0.22);
-      if (gyEst > S.cp.y - 2.5) return null;
+      if (gyEst > S.cp.y - 2.5 || S.nearPocket(gyEst, 2.5)) return null;
       if (!corridor(d.x, gx - off) && !corridor(d.x, gx + off)) return null;
       dur.anticipate = 0.4; dur.telegraph = lerp(0.95, 0.75, A); dur.execute = 0.22; dur.recover = 0.8;
       return { type, gx, gy: d.y, side: gx > 0 ? 1 : -1, dur, tip: 0 };
@@ -847,7 +730,7 @@ function createSim() {
     const order = Object.keys(w).filter(k => w[k] > 0);
     for (let tries = 0; tries < 4 && order.length; tries++) {
       let tot = 0; for (const k of order) tot += w[k];
-      let r = brng() * tot, pick = order[0];
+      let r = rnd() * tot, pick = order[0];
       for (const k of order) { r -= w[k]; if (r <= 0) { pick = k; break; } }
       const plan = planAttack(pick);
       if (plan) return plan;
@@ -876,20 +759,11 @@ function createSim() {
     m.attack = null;
     if (S.state === GS.ESCAPING) { setMode(MS.PURSUING, brng.range(1.3, 2.1)); return a; }
     if (dodged && m.chain > 1) { m.chain--; m.retry = 0; setMode(MS.APPROACHING, 0.7); return a; }
-    setMode(MS.RECOVERING, brng.range(2.2, 3.4) * lerp(1, 0.75, m.aggr));
+    setMode(MS.RECOVERING, brng.range(2.2, 3.4) * lerp(1, 0.75, m.aggr) * recK());
+    if (dodged) S.openWindow();
     return a;
   }
-  function dodge(kind, margin, threat) {
-    const r = S.run, dv = S.dive;
-    // only a real dodge counts: the diver was in the strike's path at some point and got out
-    if (!threat) { emit('dodge', { kind, margin, close: false, bonus: 0, genuine: false }); return; }
-    r.dodges++;
-    const close = margin < CFG.NEAR_MARGIN;
-    let bonus = 0;
-    if (close) { r.nearMisses++; bonus = Math.round(CFG.NEAR_BONUS * (1 + S.zone() * 0.5)); dv.haul += bonus; }
-    if (dv.streak > 0) dv.lastCollectT = S.runT; // a dodge keeps the combo alive
-    emit('dodge', { kind, margin, close, bonus, genuine: true });
-  }
+  function dodge(kind, margin, threat) { S.onDodge(kind, margin, threat); }
   function stepAttack(dt) {
     const m = S.mon, a = m.attack, d = S.diver, A = m.aggr, R = CFG.DIVER_R;
     a.t += dt;
@@ -961,16 +835,9 @@ function createSim() {
         if (k >= 1) {
           const dist = Math.hypot(d.x - a.gx, d.y - a.gy);
           next('recover');
-          const dv = S.dive;
-          if (dist < ST.r + R && dv.haul > 0) {
-            const amount = Math.max(5, Math.round(dv.haul * ST.frac / 5) * 5);
-            const took = Math.min(dv.haul, amount);
-            dv.haul -= took; m.loot += took;
-            S.run.steals++; S.run.stolen += took;
-            if (dv.mult > 1) emit('streakEnd');
-            dv.streak = 0; dv.mult = 1;
-            a.stole = took;
-            emit('steal', { amount: took, haul: dv.haul, x: a.gx, y: a.gy });
+          if (dist < ST.r + R && S.dive.haul > 0) {
+            const took = S.onSteal(a);
+            m.loot += took; a.stole = took;
           } else { m.dodgeBias = sign(d.x - a.gx); dodge('steal', dist - ST.r - R, a.threat); }
         }
       } else {
@@ -1007,12 +874,12 @@ function createSim() {
     } else {
       // no strike may begin, or be telegraphed, this close to the air
       const homeY = S.cp.y - d.y;
-      const nearHome = st === GS.ESCAPING && homeY < 3.2;
+      const nearHome = (st === GS.ESCAPING && homeY < 3.2) || S.nearPocket(d.y, CFG.POCKET.noAttack);
       if (nearHome && m.attack && (m.attack.phase === 'anticipate' || m.attack.phase === 'telegraph')) abortAttack(MS.PURSUING);
-      const canStart = st === GS.DIVING ? (dv.t > 2.2 && (dv.haul >= 25 || dv.rare > 0 || S.depthM() > 140)) : (homeY > 7 && m.pursuit > 0);
+      const canStart = !nearHome && (st === GS.DIVING ? (dv.t > 2.2 && (dv.haul >= 25 || dv.rare > 0 || S.depthM() > 140)) : (homeY > 7 && m.pursuit > 0));
       // a prize at the edge of its territory: it waits beside it
       if (st === GS.DIVING && !m.attack && !m.guard && (m.state === MS.STALKING || m.state === MS.HUNTING || m.state === MS.DORMANT)) {
-        const bait = W.treasures.find(t => t.bait && !t.taken && !t.guarded && t.y < d.y - 6.5 && t.y > d.y - 22);
+        const bait = W().treasures.find(t => t.bait && !t.taken && !t.guarded && t.y < d.y - 6.5 && t.y > d.y - 22);
         if (bait) { bait.guarded = true; m.guard = bait; S.run.guards++; setMode(MS.GUARDING); emit('guard', { id: bait.id }); }
       }
       switch (m.state) {
@@ -1039,8 +906,8 @@ function createSim() {
           if (canStart && m.opening > 0 && m.hideT <= 0) { m.encounters++; m.chain = 1; setMode(MS.APPROACHING, 0.35); break; }
           if (m.t > m.dur && canStart && m.hideT <= 0) {
             m.encounters++;
-            m.chain = hunting ? (m.aggr > 0.8 ? brng.int(2, 3) : brng.int(1, 2)) : 1;
-            setMode(MS.APPROACHING, brng.range(1.6, 2.6) * lerp(1, 0.7, m.aggr));
+            m.chain = frenzy() ? brng.int(2, 3) : hunting ? (m.aggr > 0.8 || S.depthM() >= CFG.ZONES[4].m ? brng.int(2, 3) : brng.int(1, 2)) : 1;
+            setMode(MS.APPROACHING, brng.range(1.6, 2.6) * lerp(1, 0.7, m.aggr) * (frenzy() ? 0.7 : 1));
           }
           break;
         }
@@ -1083,7 +950,7 @@ function createSim() {
           m.gapT = 18; m.txT = clamp(-m.laneX * 0.5, -5, 5); m.eye = damp(m.eye, 0.35, 1.5, dt);
           if (m.t > m.dur) {
             if (st === GS.ESCAPING) setMode(MS.PURSUING, brng.range(0.6, 1.2));
-            else { const base = m.hunting ? [3, 5] : [5, 9]; setMode(m.hunting ? MS.HUNTING : MS.STALKING, brng.range(base[0], base[1]) * lerp(1, 0.75, m.aggr)); }
+            else { const base = m.hunting ? [3, 5] : [5, 9]; setMode(m.hunting ? MS.HUNTING : MS.STALKING, brng.range(base[0], base[1]) * lerp(1, 0.55, m.aggr) * (frenzy() ? 0.6 : 1)); }
           }
           break;
         case MS.PURSUING:
@@ -1117,14 +984,416 @@ function createSim() {
     if (!(m.attack && m.attack.type === 'lunge' && m.attack.phase === 'execute')) m.x = clamp(m.x + m.vx * dt, -7, 7);
 
     // it disturbs the world: jellies shy away from it
-    for (const j of W.jellies) {
+    for (const j of W().jellies) {
       const p = S.jellyPos(j, _q), dx = p.x - m.x, dy = p.y - (m.y - 3);
       const near = m.state !== MS.DORMANT && m.state !== MS.RESTING && Math.abs(dy) < 8 && Math.abs(dx) < 6;
       j.push = damp(j.push, near ? clamp(sign(dx) * (6 - Math.abs(dx)) * 0.12, -JELLY.push, JELLY.push) : 0, 1.5, dt);
     }
   }
 
-  // ---- the step -----------------------------------------------------------------
+  return {
+    step: stepMonster, setMode, abort: abortAttack,
+    reset() {
+      S.mon = {
+        x: 0, y: S.diver.y - 30, vx: 0, state: MS.RESTING, t: 0, dur: 0, aggr: 0, hunting: false,
+        eye: 0, attack: null, lastType: null, chain: 0, wanderX: 0, wanderT: 0, hideT: 0,
+        jitter: 0, lastVxSign: 0, laneX: 0, dodgeBias: 0, encounters: 0, retry: 0, opening: 0,
+        pursuit: 0, guard: null, loot: 0, minGap: M.minGap, lastAtkT: -99, prevType: null, gapT: 18, txT: 0, retreat: 0, lockY: null, fastX: false
+      };
+      S.flow = { x: 0, pull: 0 };
+    },
+    // a new dive: nothing carries over but what it has learned about the diver
+    beginDive(first) {
+      const m = S.mon;
+      m.attack = null; m.pursuit = 0; m.guard = null; m.chain = 0; m.retry = 0; m.opening = 0; m.hideT = 0; m.hunting = false; m.loot = 0;
+      for (const t of W().treasures) t.guarded = false;
+      S.flow.x = 0; S.flow.pull = 0;
+      setMode(first ? MS.DORMANT : MS.STALKING, brng.range(4, 7));
+    },
+    beginEscape(haul) {
+      const m = S.mon, A = m.aggr;
+      m.pursuit = haul >= 30 ? 1 + (A > 0.45 ? 1 : 0) + (A > 0.72 ? 1 : 0) : (S.depthM() > 250 && haul > 0 ? 1 : 0);
+      if (!m.attack) setMode(MS.PURSUING, brng.range(0.8, 1.3));
+      return m.pursuit;
+    },
+    rest() { const m = S.mon; if (m.attack) { emit('attack', { kind: m.attack.type, phase: 'abort' }); m.attack = null; S.flow.x = 0; } setMode(MS.RESTING); },
+    hits(d) {
+      const m = S.mon, R = CFG.DIVER_R;
+      const dx = d.x - m.x, dy = d.y - m.y;
+      if (Math.abs(dx) < M.jaw + R && dy > -M.jawLo && dy < M.jawHi) return 'jaws';
+      const ex = dx / (M.dome[0] + R), ey = (dy + M.domeDy) / (M.dome[1] + R);
+      if (ex * ex + ey * ey < 1) return 'body';
+      const a = m.attack;
+      if (a && a.type === 'suction' && a.phase === 'execute' && Math.abs(dx) < M.suckHalf + R && dy > 0 && dy < 7) return 'suction';
+      if (a && a.type === 'sweep' && (a.phase === 'execute' || a.phase === 'hold') && a.side * (d.x - a.front) > -R) return 'sweep';
+      return null;
+    }
+  };
+}
+
+// ---- 05_sim.js ----
+// =====================================================================
+// The simulation: GameStateManager, dive controller, checkpoints, oxygen,
+// collisions and scoring. Hold to dive, release to escape to the deepest
+// activated pocket and bank the haul. Pockets passed on the way down become
+// the new checkpoint (air refilled, haul still at risk). A lost dive costs
+// only the unbanked haul and one life; checkpoint and banked score stay.
+// No rendering, no DOM: it runs headless for dev/bots.js and the checks.
+// =====================================================================
+function createSim() {
+  const S = { state: GS.READY, events: [] };
+  let W, E;
+  const emit = (type, data) => { S.events.push(Object.assign({ type }, data || {})); };
+  S.drain = () => { const e = S.events; S.events = []; return e; };
+  const O2RATE = CFG.O2.max / CFG.O2.tankS;
+  S.O2RATE = O2RATE;
+  const mon = createMonster(S, emit);
+  S.monster = mon;
+
+  // ---- ExpeditionManager: start fresh, or rebuild a saved expedition exactly ----------
+  S.reset = function (seed, mode, saved) {
+    E = S.exp = saved && !saved.over ? saved : newExpedition(seed, mode);
+    S.seed = E.seed; S.mode = E.mode;
+    W = S.world = createWorld(E.seed, new Set(E.collected));
+    S.brng = makeRng((E.seed ^ 0x9E3779B9) >>> 0);
+    S.t = 0; S.runT = 0; S.events = []; S.dyingT = 0; S.bank = null; S.refill = null;
+    // the world is regenerated chunk by chunk down to the checkpoint, dropping what lies behind
+    let y = -10;
+    for (;;) {
+      W.gen(y);
+      const p = W.pockets[E.cp];
+      if (p && y <= p.y - CFG.GEN.look) break;
+      y -= 30; W.cull(y + 90);
+    }
+    for (const rec of E.troves) { W.gen(Math.min.apply(null, rec.items.map(i => i.y)) - 26); W.addTrove(0, rec); }
+    S.cp = W.pockets[E.cp];
+    W.cull(S.cp.y + 16);
+    S.diver = { x: 0, y: S.cp.y, vx: 0, vy: 0, tx: 0, nudge: 0, facing: 1, maxDepth: E.maxM, stun: 0, invuln: 0 };
+    S.o2 = CFG.O2.max; S.grace = -1; S.breathT = 0;
+    S.run = {
+      lost: 0, dives: 0, banks: 0, falseStarts: 0, checkpoints: 0, deaths: 0, cause: null, depthM: E.maxM,
+      count: { pearl: 0, relic: 0, abyssal: 0 }, collected: 0, vents: 0, ventsMissed: 0, troves: 0, caches: 0,
+      attacks: 0, dodges: 0, nearMisses: 0, steals: 0, stolen: 0, shocks: 0, guards: 0,
+      graceUsed: 0, graceSaves: 0, cycleS: [], diveS: [], escapeS: [], escAttacks: [], banked: [], bonus: { depth: 0, combo: 0, skill: 0, escape: 0 }
+    };
+    mon.reset();
+    S.dive = createDive(E.dives, S.cp);
+    S.state = E.over ? GS.OVER : GS.READY;
+  };
+  function go(to) {
+    if (S.state === to) return true;
+    if (!(GS_NEXT[S.state] || []).includes(to)) return false;
+    const from = S.state; S.state = to; emit('state', { from, to });
+    return true;
+  }
+  S.active = () => S.state === GS.DIVING || S.state === GS.ESCAPING;
+  S.isPlaying = () => S.state !== GS.READY && S.state !== GS.DYING && S.state !== GS.DOWN && S.state !== GS.OVER;
+  S.depthM = () => metresAt(S.diver.y);
+  S.zone = () => zoneAt(S.depthM());
+  S.o2s = () => S.o2 / O2RATE;
+  // seconds of air the way home costs from here, and as a fraction of the tank (the gauge's notch)
+  S.retS = () => Math.max(0, S.cp.y - S.diver.y) / CFG.RISE.v;
+  S.retFrac = () => clamp(S.retS() * O2RATE / CFG.O2.max, 0, 1);
+  S.haul = () => S.dive.haul;
+  S.score = () => E.banked;
+  S.nextPocket = () => W.pockets[S.cp.n + 1] || null;
+  S.nearPocket = (y, m) => { for (const p of W.pockets) if (Math.abs(y - p.y) < m) return true; return false; };
+  S.steer = function (tx) { S.diver.tx = clamp(tx + S.diver.nudge, -CFG.HALF_W, CFG.HALF_W); };
+  S.jellyPosAt = (j, t, out) => jellyPosAt(j, t, out);
+  S.jellyPos = (j, out) => jellyPosAt(j, S.t, out);
+
+  // ---- DiveController: hold to dive, release to escape ------------------------------
+  S.start = S.beginDive = function () {
+    if (S.state !== GS.READY && S.state !== GS.POCKET) return false;
+    const d = S.diver;
+    d.x = clamp(d.x, -CFG.HALF_W, CFG.HALF_W); d.tx = d.x; d.nudge = 0; d.vy = 0; d.y = S.cp.y; d.stun = 0; d.invuln = 0;
+    E.dives++;
+    S.dive = createDive(E.dives, S.cp);
+    const dv = S.dive;
+    dv.started = true; dv.runT0 = S.runT;
+    S.o2 = CFG.O2.max; S.grace = -1; S.refill = null;
+    go(GS.DIVING);
+    S.run.dives++;
+    mon.beginDive(E.dives === 1);
+    emit('dive', { n: dv.n, cp: S.cp.n });
+    return true;
+  };
+  S.escape = function () {
+    if (S.state !== GS.DIVING) return false; // committed once per dive
+    const dv = S.dive;
+    dv.escT = 0; dv.diveS = dv.t;
+    go(GS.ESCAPING);
+    // how hard the chase is: what you carry, how far down you are, how roused it is
+    dv.pursuit0 = mon.beginEscape(dv.haul);
+    emit('escape', { haul: dv.haul, pursuit: dv.pursuit0 });
+    return true;
+  };
+  // a lost dive: back to the checkpoint with a full tank, if the expedition goes on
+  S.respawn = function () {
+    if (S.state !== GS.DOWN) return false;
+    const d = S.diver;
+    Object.assign(d, { x: 0, y: S.cp.y, vx: 0, vy: 0, tx: 0, nudge: 0, stun: 0, invuln: 0 });
+    S.o2 = CFG.O2.max; S.grace = -1; S.refill = null;
+    S.dive = createDive(E.dives, S.cp);
+    mon.reset();
+    go(GS.POCKET);
+    return true;
+  };
+
+  // ---- CheckpointManager: a pocket reached on the way down is the new safe place ------
+  function activate(p) {
+    const dv = S.dive, prev = S.cp;
+    S.cp = p; E.cp = p.n; E.cpM = metresAt(p.y);
+    if (dv.haul > 0) dv.held++;
+    S.refill = { from: S.o2, t: 0 };
+    if (S.grace >= 0) S.run.graceSaves++;
+    S.grace = -1; S.breathT = 0.8;
+    S.run.checkpoints++;
+    // what lies behind the new checkpoint is never visited again
+    W.cull(p.y + 16);
+    const keep = new Set(); for (const t of W.treasures) if (t.taken) keep.add(t.id);
+    E.collected = E.collected.filter(id => keep.has(id));
+    emit('checkpoint', { n: p.n, y: p.y, depthM: E.cpM, held: dv.held, from: prev.n });
+    emit('persist');
+  }
+
+  // ---- jellyfish ---------------------------------------------------------------------
+  const _jp = {};
+  function jellyHit(j, d) { return jellyDist(j, S.jellyPos(j, _jp), d.x, d.y) < CFG.DIVER_R; }
+  function shock(j) {
+    const d = S.diver, dv = S.dive, p = S.jellyPos(j, _jp), SH = CFG.SHOCK;
+    if (j.deadly) { die('jelly', { id: j.id }); return; }
+    if (d.invuln > 0) return;
+    d.stun = SH.stun; d.invuln = SH.invuln;
+    const before = S.o2;
+    S.o2 = Math.max(0, S.o2 - SH.o2);
+    if (S.refill) S.refill = null;
+    d.vx = (sign(d.x - p.x) || 1) * SH.knock; d.vy *= 0.3;
+    endStreak();
+    dv.shocked = true; if (S.state === GS.ESCAPING) dv.escShocked = true;
+    S.mon.opening = SH.opening; // a stunned diver is an opportunity
+    S.run.shocks++;
+    emit('shock', { id: j.id, x: d.x, y: d.y, from: before, to: S.o2 });
+  }
+
+  // ---- death ---------------------------------------------------------------------------
+  function die(cause, extra) {
+    if (!S.active()) return;
+    const dv = S.dive;
+    S.run.cause = cause; S.run.lost = dv.haul; S.run.deaths++;
+    E.lives = Math.max(0, E.lives - 1); E.deaths++; E.cleanStreak = 0;
+    if (E.lives <= 0) E.over = true;
+    go(GS.DYING);
+    S.dyingT = cause === 'jelly' ? 0.8 : cause === 'monster' ? 1.2 : 1.7;
+    if (S.mon.attack) S.mon.attack.phase = 'recover';
+    emit('death', Object.assign({ cause, x: S.diver.x, y: S.diver.y, lost: dv.haul, lives: E.lives, over: E.over }, extra || {}));
+    emit('persist');
+  }
+
+  // ---- ScoreManager + ComboManager ------------------------------------------------------
+  function endStreak() { const dv = S.dive; if (dv.mult > 1) emit('streakEnd'); dv.streak = 0; dv.mult = 1; }
+  function nearestHazard(x, y) {
+    let best = 9;
+    for (const j of W.jellies) { if (Math.abs(j.y0 - y) > 3) continue; best = Math.min(best, jellyDist(j, S.jellyPos(j, _jp), x, y) - CFG.DIVER_R); }
+    for (const b of W.rocks) { if (Math.abs(b.y - y) > b.r + 2) continue; best = Math.min(best, Math.hypot(b.x - x, b.y - y) - b.r - CFG.DIVER_R); }
+    return best;
+  }
+  function collect() {
+    const d = S.diver, dv = S.dive, m = S.mon, L = dv.ledger, K = CFG.SKILL;
+    for (const t of W.treasures) {
+      if (t.taken || Math.abs(t.y - d.y) > 1.2) continue;
+      const def = TREASURE[t.type];
+      if (Math.hypot(t.x - d.x, t.y - d.y) > def.r + CFG.PICK_R) continue;
+      t.taken = true; // atomic: each object is collected once, for the whole expedition
+      E.collected.push(t.id); W.collected.add(t.id);
+      dv.streak = S.runT - dv.lastCollectT <= CFG.STREAK.window ? dv.streak + 1 : 1;
+      dv.lastCollectT = S.runT;
+      const mult = streakMult(dv.streak);
+      const base = t.value, depthB = Math.round(base * (t.zm - 1)), comboB = Math.round((base + depthB) * (mult - 1));
+      // skill: a piece taken right beside a hazard, inside the predator's recovery, or the last of a chain
+      let skill = 0; const why = [];
+      if (nearestHazard(t.x, t.y) < K.precisionR || nearestHazard(d.x, d.y) < K.precisionR * 0.6) { const b = Math.round(K.precision * t.zm); skill += b; L.notes.precision += b; why.push('precision'); }
+      if (dv.openingT > 0) { const b = Math.round(K.opening * t.zm); skill += b; L.notes.opening += b; why.push('opening'); }
+      if (t.chain) {
+        const c = dv.chains[t.chain] || (dv.chains[t.chain] = { n: 0, v: 0 });
+        c.n++; c.v += base;
+        if (c.n === t.chainN) { const b = Math.round(c.v * K.chain); skill += b; L.notes.chain += b; why.push('chain'); }
+      }
+      L.treasure += base; L.depth += depthB; L.combo += comboB; L.skill += skill;
+      dv.haul = L.total();
+      dv.mult = mult; dv.collected++;
+      const pts = base + depthB + comboB + skill;
+      S.run.count[t.type]++; S.run.collected++; E.treasures++;
+      if (t.trove) S.run.troves++;
+      if (t.hidden) S.run.caches++;
+      if (t.type === 'abyssal' || t.trove || t.hidden) E.rare++;
+      dv.lastVal = base; dv.lastValT = S.runT;
+      if (t.type !== 'pearl') {
+        dv.rare++;
+        // a rare piece wakes it: the eye opens and it starts to close in
+        if (S.state === GS.DIVING && (m.state === MS.DORMANT || m.state === MS.STALKING || m.state === MS.HUNTING)) {
+          m.hideT = 0;
+          if (m.state === MS.DORMANT) mon.setMode(MS.STALKING);
+          m.t = 0; m.dur = S.brng.range(1.2, 2.2);
+        }
+      }
+      if (t.bait && m.guard === t) m.guard = null;
+      emit('collect', { kind: t.type, value: base, pts, mult, streak: dv.streak, x: t.x, y: t.y, id: t.id, haul: dv.haul, why, trove: !!t.trove, hidden: !!t.hidden, form: t.form });
+    }
+    if (dv.streak > 0 && S.runT - dv.lastCollectT > CFG.STREAK.window) endStreak();
+  }
+  // a genuine dodge: a fixed, explained skill bonus; it keeps the streak alive
+  S.onDodge = function (kind, margin, threat) {
+    const r = S.run, dv = S.dive, L = dv.ledger, K = CFG.SKILL;
+    if (!threat || !S.active()) { emit('dodge', { kind, margin, close: false, bonus: 0, genuine: false }); return; }
+    r.dodges++; E.dodges++;
+    if (S.state === GS.ESCAPING) dv.escDodges++;
+    const zm = depthMult(S.depthM()), close = margin < K.nearMargin;
+    let bonus = Math.round(K.dodge * zm);
+    L.notes.dodge += bonus;
+    if (close) { const nb = Math.round(K.near * zm); bonus += nb; L.notes.near += nb; r.nearMisses++; }
+    L.skill += bonus; dv.haul = L.total();
+    if (dv.streak > 0) dv.lastCollectT = S.runT;
+    emit('dodge', { kind, margin, close, bonus, genuine: true });
+  };
+  // the snatch: a share of every part of the unbanked haul
+  S.onSteal = function (a) {
+    const dv = S.dive;
+    const took = dv.ledger.scale(1 - CFG.STEAL.frac);
+    dv.haul = dv.ledger.total();
+    S.run.steals++; S.run.stolen += took;
+    if (S.state === GS.ESCAPING) dv.escStolen = true;
+    endStreak();
+    emit('steal', { amount: took, haul: dv.haul, x: a.gx, y: a.gy });
+    return took;
+  };
+  // a missed strike leaves it open for a moment
+  S.openWindow = function () { if (!S.active()) return; S.dive.openingT = CFG.SKILL.openingS; emit('opening'); };
+
+  // ---- OxygenManager + AirPocketManager ----------------------------------------------
+  function breathe(dt) {
+    const d = S.diver, dv = S.dive;
+    if (S.refill) {
+      S.refill.t += dt;
+      S.o2 = lerp(S.refill.from, CFG.O2.max, smooth(S.refill.t / CFG.O2.refillS));
+      if (S.refill.t >= CFG.O2.refillS) { S.o2 = CFG.O2.max; S.refill = null; }
+    } else S.o2 = Math.max(0, S.o2 - O2RATE * dt);
+    for (const v of W.vents) {
+      if (v.cool > 0) continue;
+      if (!v.passed && S.state === GS.DIVING && v.y > d.y + v.r + 1.2) { v.passed = true; S.run.ventsMissed++; emit('ventMissed', { id: v.id }); }
+      if (Math.hypot(v.x - d.x, v.y - d.y) < v.r + CFG.PICK_R) {
+        const before = S.o2;
+        S.o2 = Math.min(CFG.O2.max, S.o2 + CFG.O2.vent);
+        if (S.grace >= 0) S.run.graceSaves++;
+        S.grace = -1; S.breathT = 0.8;
+        v.cool = CFG.O2.ventCool; v.uses++; v.passed = true;
+        S.run.vents++;
+        emit('vent', { id: v.id, x: v.x, y: v.y, from: before, to: S.o2 });
+      }
+    }
+    // the turn-back moment: the air left is about what the way home costs
+    if (!dv.warned && S.state === GS.DIVING && S.o2s() < S.retS() + CFG.O2.warnS) { dv.warned = true; emit('turnBack'); }
+    if (S.o2 <= 0) {
+      // a short emergency window; only real air closes it
+      if (S.grace < 0) { S.grace = CFG.O2.graceS; S.run.graceUsed++; emit('gasp'); }
+      S.grace -= dt;
+      if (S.grace <= 0) die('oxygen');
+    }
+    S.breathT = Math.max(0, S.breathT - dt);
+  }
+
+  // ---- PlayerController ---------------------------------------------------------------
+  function stepDiver(dt) {
+    const d = S.diver, ST = CFG.STEER, st = S.state;
+    d.stun = Math.max(0, d.stun - dt); d.invuln = Math.max(0, d.invuln - dt);
+    if (d.stun > 0) d.vx = approach(d.vx, 0, 6 * dt);
+    else d.vx = approach(d.vx, clamp((d.tx - d.x) * ST.k, -ST.maxV, ST.maxV), ST.accel * dt);
+    d.x += d.vx * dt;
+    if (Math.abs(d.vx) > 0.4) d.facing = sign(d.vx);
+    let vt = st === GS.DIVING ? -fallSpeed(S.depthM()) : st === GS.ESCAPING ? CFG.RISE.v : 0;
+    if (d.stun > 0) vt *= 0.4;
+    d.vy = approach(d.vy, vt, (st === GS.ESCAPING ? CFG.RISE.acc : CFG.DIVE.acc) * dt);
+    d.y += d.vy * dt;
+    // CollisionManager: rocks push out and slide toward open water, going down or coming up
+    const R = CFG.DIVER_R;
+    for (const b of W.rocks) {
+      if (Math.abs(b.y - d.y) > b.r + 1) continue;
+      const dx = d.x - b.x, dy = d.y - b.y, dist = Math.hypot(dx, dy), mm = b.r + R;
+      if (dist < mm && dist > 1e-6) {
+        const nx = dx / dist, ny = dy / dist;
+        d.x = b.x + nx * mm; d.y = b.y + ny * mm;
+        const vn = d.vx * nx + d.vy * ny;
+        if (vn < 0) { d.vx -= vn * nx; d.vy -= vn * ny; }
+        if (Math.abs(ny) > 0.2) {
+          const out = b.tip || (Math.abs(nx) > 0.15 ? sign(nx) : sign(d.x - b.x + (d.x >= 0 ? -0.01 : 0.01)));
+          d.vx += out * 14 * dt;
+          const nd = out * 4.5 * dt; d.nudge += nd; d.tx = clamp(d.tx + nd, -CFG.HALF_W, CFG.HALF_W);
+        }
+      }
+    }
+    // currents from the predator drift the steering target; the player must answer them
+    if (S.flow.x) { const nd = S.flow.x * dt; d.nudge += nd; d.tx = clamp(d.tx + nd, -CFG.HALF_W, CFG.HALF_W); }
+    if (d.x < -CFG.HALF_W) { d.x = -CFG.HALF_W; if (d.vx < 0) d.vx = 0; }
+    if (d.x > CFG.HALF_W) { d.x = CFG.HALF_W; if (d.vx > 0) d.vx = 0; }
+    if (d.y > S.cp.y) { d.y = S.cp.y; if (d.vy > 0 && st !== GS.ESCAPING) d.vy = 0; }
+    d.maxDepth = Math.max(d.maxDepth, S.depthM());
+  }
+
+  // ---- reaching the checkpoint on the way up: bank exactly once ----------------------
+  function reachPocket() {
+    const d = S.diver, dv = S.dive, X = CFG.ESCAPE;
+    d.y = S.cp.y; d.vy = 0;
+    mon.rest();
+    S.grace = -1; S.refill = null;
+    const dep = S.cp.y - dv.minY;
+    if (dv.haul === 0 && dep < CFG.POCKET.falseStart && dv.held === 0) {
+      // a false start: nothing to bank
+      S.run.falseStarts++;
+      go(GS.POCKET);
+      S.o2 = CFG.O2.max;
+      return;
+    }
+    const L = dv.ledger, haul = L.total();
+    // the escape bonus: carried past pockets, brought home through a chase, brought home clean
+    const parts = { held: 0, pursuit: 0, clean: 0 };
+    let clean = false;
+    if (haul > 0) {
+      parts.held = Math.round(haul * Math.min(X.heldMax, dv.held * X.held));
+      if (dv.escAttacks > 0 && !dv.escStolen) parts.pursuit = Math.round(haul * X.pursuit);
+      clean = dv.escT >= X.cleanMinS && !dv.escShocked && !dv.escStolen;
+      if (clean) parts.clean = Math.round(haul * X.clean);
+    }
+    const escape = parts.held + parts.pursuit + parts.clean;
+    const amount = haul + escape;
+    dv.haul = 0; // banked exactly once
+    E.banked += amount; E.cycles++; E.escapes++; E.bestHaul = Math.max(E.bestHaul, amount);
+    if (haul > 0) { E.qualifying++; E.rareSince++; E.cleanStreak = clean ? E.cleanStreak + 1 : 0; E.bestClean = Math.max(E.bestClean, E.cleanStreak); }
+    const r = S.run;
+    r.banks++; r.banked.push(amount);
+    r.bonus.depth += L.depth; r.bonus.combo += L.combo; r.bonus.skill += L.skill; r.bonus.escape += escape;
+    r.diveS.push(dv.diveS || 0); r.escapeS.push(dv.escT); r.cycleS.push(S.runT - dv.runT0 + CFG.POCKET.bankS);
+    r.escAttacks.push(dv.escAttacks || 0);
+    endStreak();
+    go(GS.BANKING);
+    S.bank = { t: 0, amount, o2From: S.o2 };
+    emit('bank', { haul: amount, total: E.banked, treasure: L.treasure, depth: L.depth, combo: L.combo, skill: L.skill, escape, parts, notes: Object.assign({}, L.notes), clean, cleanStreak: E.cleanStreak, cp: S.cp.n });
+    // the reward schedule: after 3-5 qualifying cycles, a rare trove waits in water not yet seen
+    if (haul > 0 && E.rareSince >= E.rareDue) {
+      const yHint = Math.min(CFG.START_Y - E.maxM / CFG.M_PER_U, S.cp.y) - 18;
+      const rec = W.addTrove(yHint);
+      if (rec) { E.troves.push(rec); E.rareSince = 0; E.rareDue = rareDue(E.seed, rec.k + 1); emit('trove', { k: rec.k, y: rec.items[0].y }); }
+    }
+    emit('persist');
+  }
+  function stepBank(dt) {
+    const bk = S.bank;
+    bk.t += dt;
+    S.o2 = lerp(bk.o2From, CFG.O2.max, smooth(bk.t / CFG.O2.refillS));
+    const d = S.diver; d.vx *= Math.exp(-4 * dt); d.x += d.vx * dt;
+    if (bk.t >= CFG.POCKET.bankS) { S.o2 = CFG.O2.max; S.bank = null; go(GS.POCKET); }
+  }
+
+  // ---- the step -----------------------------------------------------------------------
   S.step = function (dt) {
     dt = Math.min(dt, 1 / 20);
     S.t += dt;
@@ -1137,25 +1406,28 @@ function createSim() {
       if (c === 'monster') { d.x = damp(d.x, m.x, 6, dt); d.y = damp(d.y, m.y - 1, 6, dt); }
       else if (c === 'oxygen') { d.vy = approach(d.vy, -0.8, 3 * dt); d.y += d.vy * dt; d.vx *= Math.exp(-2 * dt); d.x += d.vx * dt; }
       else { d.vx *= Math.exp(-8 * dt); d.vy *= Math.exp(-6 * dt); d.y += d.vy * dt; }
-      if (S.dyingT <= 0) go(GS.OVER);
+      if (S.dyingT <= 0) { go(E.over ? GS.OVER : GS.DOWN); if (E.over) emit('over', { banked: E.banked }); }
       return;
     }
-    if (S.state === GS.OVER) return;
+    if (S.state === GS.OVER || S.state === GS.DOWN) return;
     S.runT += dt;
-    if (S.state === GS.POCKET) { stepDiver(dt); d.y = S.cp.y; d.vy = 0; S.o2 = CFG.O2.max; stepMonster(dt); return; }
-    if (S.state === GS.BANKING) { stepBank(dt); stepMonster(dt); return; }
+    if (S.state === GS.POCKET) { stepDiver(dt); d.y = S.cp.y; d.vy = 0; S.o2 = CFG.O2.max; mon.step(dt); return; }
+    if (S.state === GS.BANKING) { stepBank(dt); mon.step(dt); return; }
     const dv = S.dive;
     dv.t += dt;
     if (S.state === GS.ESCAPING) dv.escT += dt;
+    dv.openingT = Math.max(0, dv.openingT - dt);
     stepDiver(dt);
-    if (S.state === GS.ESCAPING && d.y >= S.cp.y - 0.02) { reachPocket(); stepMonster(dt); return; }
-    stepMonster(dt);
+    if (S.state === GS.ESCAPING && d.y >= S.cp.y - 0.02) { reachPocket(); mon.step(dt); return; }
+    if (S.state === GS.DIVING) { const p = S.nextPocket(); if (p && d.y <= p.y) activate(p); }
+    mon.step(dt);
     collect();
+    for (const t of W.treasures) if (t.hidden && !t.revealed && Math.abs(t.y - d.y) < CFG.CACHE.reveal && Math.hypot(t.x - d.x, t.y - d.y) < CFG.CACHE.reveal) { t.revealed = true; emit('reveal', { id: t.id, x: t.x, y: t.y }); }
     breathe(dt);
     if (!S.active()) return;
     // contact: jellyfish shock (the rare deadly kind kills), then the predator
     for (const j of W.jellies) if (Math.abs(j.y0 - d.y) < 2.5 && jellyHit(j, d)) { shock(j); break; }
-    // slipping past a jellyfish close: counted (it is a dodge too), never rewarded on its own
+    // slipping past a jellyfish close: counted, never rewarded on its own
     for (const j of W.jellies) {
       if (j.cross || Math.abs(j.y0 - d.y) > 1.5) continue;
       const side = d.y > j.y0 ? 1 : -1;
@@ -1165,16 +1437,16 @@ function createSim() {
       }
       j.lastSide = side;
     }
-    if (S.active()) { const h = monsterHits(d); if (h) die('monster', { part: h }); }
+    if (S.active()) { const h = mon.hits(d); if (h) die('monster', { part: h }); }
     dv.minY = Math.min(dv.minY, d.y);
-    if (S.state === GS.DIVING) genFormations(d.y);
+    E.maxM = Math.max(E.maxM, S.depthM());
     W.gen(d.y - CFG.GEN.look);
-    S.run.depthM = d.maxDepth;
+    S.run.depthM = Math.max(S.run.depthM, d.maxDepth);
   };
   return S;
 }
 
-// ---- 02_art.js ----
+// ---- 06_art.js ----
 // =====================================================================
 // Procedural painterly textures (Canvas2D). Rough organic edges, grain,
 // dry-brush streaks; a palette of navy, olive, teal and aged yellow.
@@ -1575,7 +1847,7 @@ Art.dock = function () {
   return c;
 };
 
-// ---- 03_audio.js ----
+// ---- 07_audio.js ----
 // =====================================================================
 // Procedural sound: underwater bed, the predator's breath and voice,
 // treasure tones, attack cues, the diver's own breathing and the muffling
@@ -1749,7 +2021,7 @@ function createAudio(enabled) {
   return A;
 }
 
-// ---- 04_render.js ----
+// ---- 08_render.js ----
 // =====================================================================
 // Rendering (three.js). An endless vertical column on the z = 0 plane: the
 // camera follows the diver down; layers and walls scroll their textures so
@@ -1935,6 +2207,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
       return { root: g, s, glow, anim: -1 };
     },
     (o, t) => {
+      o.rev = null; o.s.material.opacity = 1;
       const list = T_TEX[t.type];
       o.s.material.map = list[t.id % list.length];
       o.glow.material.map = t.type === 'abyssal' ? glowBio : glowWarm;
@@ -1963,6 +2236,15 @@ function createRenderer(THREE, canvas, ctx, sim) {
       const bob = Math.sin(time * 1.3 + t.ph) * 0.1;
       o.s.position.y = t.y + bob; o.glow.position.y = t.y + bob;
       o.glow.material.opacity = t.type === 'abyssal' ? 0.55 + 0.35 * Math.sin(time * 2.2 + t.ph) : 0.45 + 0.15 * Math.sin(time * 1.7 + t.ph);
+      // a hidden cache is only a glint in the dark until the diver comes close; it brightens as it is found
+      o.rev = t.hidden ? damp(o.rev == null ? 0 : o.rev, t.revealed ? 1 : 0, 3, time_dt) : 1;
+      if (t.hidden) {
+        const glint = Math.max(0, Math.sin(time * 1.9 + t.ph * 3)) ** 8;
+        o.s.material.opacity = lerp(0.12 + 0.3 * glint, 1, o.rev);
+        o.glow.material.opacity *= lerp(0.15 + 0.6 * glint, 1, o.rev);
+      } else o.s.material.opacity = 1;
+      // a trove: a slow, wide halo
+      if (t.trove) { const k = 1 + 0.18 * Math.sin(time * 1.4 + t.ph); o.glow.scale.setScalar(o.sz[1] * 1.45 * k); }
       o.s.material.rotation = t.type === 'pearl' ? 0 : Math.sin(time * (t.type === 'abyssal' ? 0.7 : 0.5) + t.ph) * (t.type === 'abyssal' ? 0.2 : 0.15);
     });
 
@@ -2063,17 +2345,19 @@ function createRenderer(THREE, canvas, ctx, sim) {
     const ceil = [];
     for (let i = 0; i < 6; i++) {
       const m = new THREE.Mesh(rockGeo, rockMats[i % rockMats.length]);
-      const x = -6 + i * 2.4, sc = 3.2 + (i % 3) * 0.5;
-      m.position.set(x, 2.55 + (i % 2) * 0.35, 0.4 + i * 0.01); m.scale.set(sc * 1.25, sc, 1); m.rotation.z = (i % 2 ? 0.2 : -0.15);
+      // overhangs from both walls; the shaft runs on through the middle
+      const side = i < 3 ? -1 : 1, k = i % 3, x = side * (7.2 - k * 1.55), sc = 3.0 + k * 0.45;
+      m.position.set(x, 2.35 + k * 0.3 - (k === 2 ? 0.25 : 0), 0.4 + i * 0.01); m.scale.set(sc * 1.25, sc, 1); m.rotation.z = (i % 2 ? 0.2 : -0.15);
       g.add(m); ceil.push(m);
     }
     const bubs = [];
     for (let i = 0; i < 14; i++) { const b = new THREE.Sprite(spriteMat(airT, { opacity: 0.8 })); b.position.z = 0.64; g.add(b); bubs.push(b); }
     return { g, air, glow, line, bubs, pulse: 0 };
   }
-  const domes = [makeDome(), makeDome()];
+  const domes = [makeDome(), makeDome(), makeDome()];
   function drawDome(o, cp, alpha) {
-    if (!cp || cp.surface || alpha <= 0.01 || !near(cp.y)) { o.g.visible = false; return; }
+    if (!cp || cp.surface || alpha <= 0.01 || !near(cp.y)) { o.g.visible = false; o.n = -1; return; }
+    if (o.n !== cp.n) { o.n = cp.n; o.pulse = 0; }
     o.g.visible = true;
     o.g.position.set(0, cp.y, 0);
     o.pulse = Math.max(0, o.pulse - time_dt * 1.2);
@@ -2305,6 +2589,9 @@ function createRenderer(THREE, canvas, ctx, sim) {
   // letting go: a kick of bubbles, and the camera turns to look up the shaft
   R.onEscape = () => { for (let i = 0; i < 5; i++) bubble(sim.diver.x + (Math.random() - 0.5) * 0.5, sim.diver.y - 0.2 - i * 0.12, 0.12 + Math.random() * 0.14); R.burst(sim.diver.x, sim.diver.y - 0.3, [0.95, 0.95, 0.9], 10, 2.2, 0.7, 1.5); };
   R.onBank = () => { domes[0].pulse = 1; R.flash(0.16, [1, 0.92, 0.7]); };
+  // a pocket claimed on the way down: it lights up as the diver passes through
+  R.onCheckpoint = () => { for (const o of domes) if (o.n === sim.cp.n) o.pulse = 1.2; R.flash(0.12, [1, 0.95, 0.8]); R.burst(sim.diver.x, sim.diver.y + 0.3, [1, 0.96, 0.8], 24, 3, 1, 1.6); };
+  R.onReveal = (x, y) => { R.burst(x, y, [1, 0.9, 0.6], 12, 1.8, 0.8, 0.4); };
   R.onShock = (x, y) => { R.flash(0.45, [0.7, 0.92, 1]); R.burst(x, y, [0.6, 0.95, 1], 22, 4, 0.9, 0); shockT = 0.5; };
   R.onSteal = (x, y) => { R.burst(x, y, [1, 0.8, 0.4], 26, 3.5, 1.1, -0.6); R.flash(0.18, [1, 0.7, 0.5]); };
   R.resetRun = () => { death = null; st.fade = 0; diver.visible = true; ovU.close.value = 0; camPush = 0; };
@@ -2312,7 +2599,8 @@ function createRenderer(THREE, canvas, ctx, sim) {
   const _eye = new THREE.Vector3();
   function cameraTarget(S) {
     const d = S.diver;
-    if (S.state === GS.READY) return d.y + viewH * 0.1; // the surface sits below the title
+    if (S.state === GS.READY && S.cp.surface) return d.y + viewH * 0.1; // the surface sits below the title
+    if (S.state === GS.READY) return d.y - viewH * 0.16; // a saved checkpoint: the diver between the title and the hint
     if (S.state === GS.POCKET || S.state === GS.BANKING) return d.y - viewH * 0.14; // the next dive's treasure in view
     if (S.state === GS.ESCAPING) return d.y + viewH * 0.06; // home is up there; the chase stays in view below
     return d.y - viewH * 0.2; // diving: the diver rides in the upper third, you see what is coming
@@ -2321,7 +2609,7 @@ function createRenderer(THREE, canvas, ctx, sim) {
   R.render = function (dt, S) {
     time += dt; time_dt = Math.max(1e-3, dt); frame++;
     const d = S.diver, m = S.mon, a = m.attack, state = S.state, playing = S.active();
-    const idle = state === GS.READY || state === GS.POCKET || (state === GS.BANKING && S.bank && S.bank.phase === 'bank');
+    const idle = state === GS.READY || state === GS.POCKET || state === GS.BANKING;
     const o2 = clamp(S.o2 / CFG.O2.max, 0, 1), grace = S.grace >= 0;
     const depthM = S.depthM();
     if (death) death.t += dt;
@@ -2347,13 +2635,16 @@ function createRenderer(THREE, canvas, ctx, sim) {
     // the world, from pools
     const W = S.world;
     rocks.sync(W.rocks, S); treasures.sync(W.treasures, S); jellies.sync(W.jellies, S); ventPool.sync(W.vents, S);
-    drawDome(domes[0], S.cp, 1);
-    drawDome(domes[1], S.cpPrev, S.bank ? 1 - clamp(S.bank.t / S.bank.dur, 0, 1) : 0);
+    // the claimed checkpoint glows; the next pocket below waits, dim, until it is reached
+    const P = W.pockets, n0 = S.cp.n;
+    drawDome(domes[0], P[n0], 1);
+    drawDome(domes[1], P[n0 + 1], 0.45);
+    drawDome(domes[2], n0 > 0 ? P[n0 - 1] : null, 0.55);
 
     // ---- diver
     diver.position.x = d.x; diver.position.y = d.y + (idle ? Math.sin(time * 1.6) * 0.08 : 0);
     // head down while diving (and gliding to the next pocket), head up while escaping or resting
-    const down = state === GS.DIVING || (state === GS.BANKING && S.bank && S.bank.phase === 'transfer') || (death && death.cause !== 'oxygen' && d.vy < 0);
+    const down = state === GS.DIVING || (death && death.cause !== 'oxygen' && d.vy < 0);
     let wantRot = (down ? Math.PI : 0) + (down ? -1 : 1) * d.vx * 0.05;
     shockT = Math.max(0, shockT - dt);
     if (d.stun > 0) wantRot += Math.sin(time * 38) * 0.3 * (d.stun / CFG.SHOCK.stun);
@@ -2585,16 +2876,18 @@ function createRenderer(THREE, canvas, ctx, sim) {
   return R;
 }
 
-// ---- 05_game.js ----
+// ---- 09_game.js ----
 // =====================================================================
 // GREED — the Bit: input, minimal HUD, run flow, feedback, persistence,
 // records and local playtest metrics.
 // =====================================================================
-const SAVE_KEY = 'greed.v3';
+const SAVE_KEY = 'greed.v4';
 const RECORD = { free: 'banked', daily: 'daily_banked' };
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const CAUSE_TEXT = { jelly: 'STUNG BY A DEATH JELLY', monster: 'TAKEN BY THE DEEP', oxygen: 'OUT OF AIR' };
 const O2_SEGS = 10;
+const LIFE_ON = '◆', LIFE_OFF = '◇';
+const lifeMarks = n => LIFE_ON.repeat(Math.max(0, n)) + LIFE_OFF.repeat(Math.max(0, CFG.LIVES - n));
 
 window.plethoraBit = {
   meta: { title: 'GREED', runtime: 'plethora-bit@2', tags: ['arcade', 'one-touch', 'risk', 'push-your-luck', 'underwater', '3d'], permissions: ['haptics', 'audio', 'backgroundMusic', 'storage'] },
@@ -2605,23 +2898,34 @@ window.plethoraBit = {
     ctx.onDestroy(() => { destroyed = true; });
     const area = () => ctx.contentSafeArea || ctx.safeArea || { top: 0, right: 0, bottom: 120, left: 0 };
 
-    // ---- persistence: one record per device; written once per finished run ----------
-    const blankMetrics = () => ({ runs: 0, timeS: 0, depthM: 0, deaths: { jelly: 0, monster: 0, oxygen: 0 }, dives: 0, banks: 0, lost: 0, vents: 0, ventsMissed: 0, shocks: 0, steals: 0, graceSaves: 0, attacks: 0, dodges: 0, nearMisses: 0, treasure: { pearl: 0, relic: 0, abyssal: 0 }, diveS: 0, escapeS: 0, earlyDeaths: 0, restarts: 0, quickRestarts: 0, gapS: 0, bests: 0, bestGain: 0 });
-    const defaults = () => ({ v: 3, best: 0, deepest: 0, runs: 0, daily: { day: '', best: 0 }, metrics: blankMetrics() });
+    // ---- PersistenceManager: profile (lifetime), the expedition in progress per mode, metrics ----
+    const blankMetrics = () => ({ expeditions: 0, timeS: 0, deaths: { jelly: 0, monster: 0, oxygen: 0 }, dives: 0, banks: 0, lost: 0, vents: 0, shocks: 0, steals: 0, attacks: 0, dodges: 0, abandons: 0, restarts: 0, quickRestarts: 0, gapS: 0 });
+    const blankProfile = () => ({ best: 0, deepest: 0, deepestCp: 0, totalBanked: 0, treasures: 0, dodges: 0, rare: 0, bestClean: 0, expeditions: 0, milestones: [], found: { pearl: 0, relic: 0, abyssal: 0, trove: 0, cache: 0 } });
+    const defaults = () => ({ v: 4, profile: blankProfile(), exp: { free: null, daily: null }, daily: { day: '', best: 0 }, metrics: blankMetrics() });
     let save = defaults();
+    const num0 = v => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0);
     try {
       const s = caps.storage && ctx.storage ? ctx.storage.get(SAVE_KEY) : null;
-      if (s && typeof s === 'object' && s.v === 3) {
-        const d = defaults();
-        save = Object.assign(d, s, { daily: Object.assign(d.daily, s.daily || {}), metrics: Object.assign(blankMetrics(), s.metrics || {}) });
-        const bm = blankMetrics();
-        save.metrics.deaths = Object.assign(bm.deaths, (s.metrics || {}).deaths || {});
-        save.metrics.treasure = Object.assign(bm.treasure, (s.metrics || {}).treasure || {});
-        for (const k of ['best', 'deepest', 'runs']) if (!(save[k] >= 0)) save[k] = 0;
+      const old = !s && caps.storage && ctx.storage ? ctx.storage.get('greed.v3') : null;
+      if (s && typeof s === 'object' && s.v === 4) {
+        const d = defaults(), p = s.profile || {};
+        for (const k of Object.keys(d.profile)) if (typeof d.profile[k] === 'number') d.profile[k] = num0(p[k]);
+        if (Array.isArray(p.milestones)) d.profile.milestones = p.milestones.filter(z => z >= 0 && z < CFG.ZONES.length);
+        if (p.found) for (const k of Object.keys(d.profile.found)) d.profile.found[k] = num0(p.found[k]);
+        if (s.exp) { d.exp.free = restoreExpedition(s.exp.free); d.exp.daily = restoreExpedition(s.exp.daily); }
+        if (s.daily && typeof s.daily.day === 'string') d.daily = { day: s.daily.day, best: num0(s.daily.best) };
+        d.metrics = Object.assign(blankMetrics(), s.metrics || {}); d.metrics.deaths = Object.assign(blankMetrics().deaths, (s.metrics || {}).deaths || {});
+        save = d;
+      } else if (old && typeof old === 'object') {
+        // from the single-run version: keep the records
+        save.profile.best = num0(old.best); save.profile.deepest = num0(old.deepest);
       }
-    } catch (e) { }
+    } catch (e) { save = defaults(); }
     const persist = () => { try { if (caps.storage && ctx.storage) ctx.storage.set(SAVE_KEY, save); } catch (e) { } };
     const todayKey = () => { const t = new Date(); return t.getUTCFullYear() + '-' + (t.getUTCMonth() + 1) + '-' + t.getUTCDate(); };
+    // a daily expedition belongs to its day
+    if (save.exp.daily && save.exp.daily.day !== todayKey()) save.exp.daily = null;
+    for (const m of ['free', 'daily']) if (save.exp[m] && save.exp[m].over) save.exp[m] = null;
 
     // ---- surfaces ------------------------------------------------------------------
     const canvas = ctx.createCanvas({ touchAction: 'none', layer: 'content' });
@@ -2663,29 +2967,54 @@ window.plethoraBit = {
 .greed .g-v.new{color:#f6d57a}
 .greed .g-cause{font-size:15px;letter-spacing:.3em;text-indent:.3em;color:rgba(222,196,150,.85);margin-top:22px}
 .greed .g-again{font-size:14px;letter-spacing:.34em;text-indent:.34em;color:rgba(239,230,192,.7);margin-top:34px;transition:opacity .3s}
+.greed .g-break{position:absolute;left:0;right:0;text-align:center;font-size:12px;letter-spacing:.28em;text-indent:.28em;line-height:1.75;color:rgba(239,230,192,.72);transition:opacity .5s;text-shadow:0 1px 6px rgba(0,0,0,.4)}
+.greed .g-break b{font-weight:400;color:#f6d57a}
+.greed .g-break i{font-style:normal;color:rgba(239,230,192,.42);letter-spacing:.2em}
+.greed .g-mile{position:absolute;left:0;right:0;text-align:center;transition:opacity .8s;text-shadow:0 1px 10px rgba(0,0,0,.45)}
+.greed .g-mile div:first-child{font-size:30px;letter-spacing:.42em;text-indent:.42em;color:rgba(242,231,184,.92)}
+.greed .g-mile div:last-child{font-size:12px;letter-spacing:.34em;text-indent:.34em;color:rgba(239,230,192,.6);margin-top:4px}
+.greed .g-cp{position:absolute;left:0;right:0;text-align:center;font-size:12px;letter-spacing:.36em;text-indent:.36em;color:rgba(250,236,196,.8);transition:opacity .6s}
+.greed .g-exp{font-size:13px;letter-spacing:.24em;text-indent:.24em;color:rgba(239,230,192,.72);margin-bottom:6px}
+.greed .g-lives{font-size:13px;letter-spacing:.5em;text-indent:.5em;color:#f2e0a0;margin-top:10px}
+.greed .g-new{pointer-events:auto;cursor:pointer;display:inline-block;padding:10px 14px;font-size:12px;letter-spacing:.3em;color:rgba(239,230,192,.45);background:none;border:0;font-family:inherit;-webkit-tap-highlight-color:transparent}
+.greed .g-new.armed{color:#e7a98a}
+.greed .g-sl2{font-size:12px;letter-spacing:.24em;text-indent:.24em;color:rgba(239,230,192,.5);margin-top:12px}
 .greed .hide{opacity:0}
 .greed .gone{display:none}
 </style>
 <div class="g-score hide" aria-live="off">0</div>
 <div class="g-mult hide"></div>
 <div class="g-sub hide">BANKED</div>
+<div class="g-break hide"></div>
+<div class="g-cp hide"></div>
+<div class="g-mile hide"><div></div><div></div></div>
 <div class="g-fly"></div>
 <div class="g-o2 hide" aria-hidden="true">${'<i></i>'.repeat(O2_SEGS)}<b></b></div>
 <div class="g-up hide" aria-hidden="true">▲</div>
 <div class="g-title"><h1>GREED</h1><div class="g-tag">The more you want, the deeper you go.</div></div>
 <div class="g-hint hide">HOLD TO DIVE · LET GO TO ESCAPE</div>
-<div class="g-stats hide"><div class="g-statline"></div><div class="g-modes"><button class="g-mode" data-mode="free" aria-pressed="true">THE ABYSS</button><button class="g-mode" data-mode="daily" aria-pressed="false">TODAY'S ABYSS</button></div></div>
+<div class="g-stats hide"><div class="g-exp"></div><div class="g-statline"></div><div><button class="g-new gone">NEW EXPEDITION</button></div><div class="g-modes"><button class="g-mode" data-mode="free" aria-pressed="true">THE ABYSS</button><button class="g-mode" data-mode="daily" aria-pressed="false">TODAY'S ABYSS</button></div></div>
 <div class="g-result hide gone">
-  <div class="g-k" style="margin-top:0">FINAL SCORE</div><div class="g-v big g-rs"></div>
-  <div class="g-k">DEPTH REACHED</div><div class="g-v g-rd"></div>
+  <div class="g-k g-rh" style="margin-top:0">EXPEDITION OVER</div><div class="g-v big g-rs"></div>
+  <div class="g-k">DEEPEST CHECKPOINT</div><div class="g-v g-rd"></div>
   <div class="g-k">PERSONAL BEST</div><div class="g-v g-rb"></div>
+  <div class="g-sl2 g-rx"></div>
   <div class="g-cause"></div>
-  <div class="g-again">HOLD TO DIVE AGAIN</div>
+  <div class="g-again">HOLD FOR A NEW EXPEDITION</div>
+</div>
+<div class="g-result g-down hide gone">
+  <div class="g-cause g-dc" style="margin-top:0"></div>
+  <div class="g-v g-dl" style="margin-top:12px;color:#e79b7d"></div>
+  <div class="g-lives g-dv"></div>
+  <div class="g-sl2 g-db"></div>
+  <div class="g-again g-da"></div>
 </div>`;
     const $ = s => ui.querySelector(s);
     const H = {
       score: $('.g-score'), mult: $('.g-mult'), o2: $('.g-o2'), segs: ui.querySelectorAll('.g-o2 i'), notch: $('.g-o2 b'), up: $('.g-up'), sub: $('.g-sub'), fly: $('.g-fly'), title: $('.g-title'), hint: $('.g-hint'), stats: $('.g-stats'), statline: $('.g-statline'),
-      result: $('.g-result'), rs: $('.g-rs'), rd: $('.g-rd'), rb: $('.g-rb'), cause: $('.g-cause'), again: $('.g-again'), modes: ui.querySelectorAll('.g-mode')
+      result: $('.g-result'), rs: $('.g-rs'), rd: $('.g-rd'), rb: $('.g-rb'), rx: $('.g-rx'), cause: $('.g-cause'), again: $('.g-again'), modes: ui.querySelectorAll('.g-mode'),
+      brk: $('.g-break'), cp: $('.g-cp'), mile: $('.g-mile'), exp: $('.g-exp'), newBtn: $('.g-new'),
+      down: $('.g-down'), dc: $('.g-dc'), dl: $('.g-dl'), dv: $('.g-dv'), db: $('.g-db'), da: $('.g-da')
     };
 
     // ---- boot: library, renderer --------------------------------------------------
@@ -2720,7 +3049,7 @@ window.plethoraBit = {
         .then(st => { if (destroyed || !st) return; const v = st.viewerRank && st.viewerRank.value; if (v != null && isFinite(v)) { cloudBest[m] = Math.max(cloudBest[m] || 0, +v); if (screen === 'title') showTitle(true); } })
         .catch(() => { }); // a failed read is not an empty board: keep what we have
     }
-    const localBest = m => m === 'daily' ? (save.daily.day === todayKey() ? save.daily.best : 0) : save.best;
+    const localBest = m => m === 'daily' ? (save.daily.day === todayKey() ? save.daily.best : 0) : save.profile.best;
     const bestFor = m => cloudBest[m] != null ? cloudBest[m] : localBest(m);
     let music = null;
     const startMusic = () => {
@@ -2728,18 +3057,27 @@ window.plethoraBit = {
       try { ctx.music.unlock(); music = ctx.music.play({ preset: 'drone', volume: 0.16, intensity: 0.15, fadeInMs: 3000, scale: 'minor' }); } catch (e) { music = null; }
     };
 
-    // ---- run setup ---------------------------------------------------------------
+    // ---- ExpeditionManager (game side): load, start, continue, finish -----------------
     let mode = 'free', attempt = 0, lastEndAt = 0;
     const seedFor = m => (window.__GREED_DEV && window.__GREED_SEEDS && window.__GREED_SEEDS.length ? window.__GREED_SEEDS.shift() : m === 'daily' ? dailySeed() : (Math.random() * 4294967296) >>> 0);
-    let run = {}, shownScore = -1, hudMode = '', screen = 'title'; // title | play | result
-    function newRun() {
-      sim.reset(seedFor(mode), mode);
+    let run = {}, shownScore = -1, hudMode = '', screen = 'title'; // title | play | down | result
+    // the sim is the source of truth; the save holds a copy written at each checkpoint, bank and death
+    function storeExpedition() {
+      const e = sim.exp;
+      save.exp[mode] = e.over ? null : JSON.parse(JSON.stringify(e));
+      persist();
+    }
+    function loadExpedition(fresh) {
+      const saved = !fresh && save.exp[mode] ? restoreExpedition(JSON.parse(JSON.stringify(save.exp[mode]))) : null;
+      sim.reset(saved ? saved.seed : seedFor(mode), mode, saved);
+      if (!saved) { sim.exp.day = mode === 'daily' ? todayKey() : ''; }
       R.resetRun(); R.snapCamera();
-      run = { lockUntil: 0, submitted: false, finished: false, slow: 0, newBest: false, prevBest: save.best, multT: 0 };
-      if (scoreTrack) try { scoreTrack.reset(); } catch (e) { }
+      run = { lockUntil: 0, submitted: false, finished: false, slow: 0, newBest: false, multT: 0, brkT: 0, mileT: 0, cpT: 0 };
+      if (scoreTrack) try { scoreTrack.reset(); if (sim.exp.banked > 0) scoreTrack.set(sim.exp.banked); } catch (e) { }
       shownScore = -1; hudMode = ''; setScore(0);
     }
-    newRun();
+    const inProgress = () => sim.exp.dives > 0 && !sim.exp.over;
+    loadExpedition(false);
 
     // ---- layout --------------------------------------------------------------------
     function layout() {
@@ -2749,6 +3087,9 @@ window.plethoraBit = {
       H.mult.style.top = (a.top + 44) + 'px';
       H.sub.style.top = (a.top + 44) + 'px';
       H.fly.style.top = (a.top + 40) + 'px';
+      H.brk.style.top = Math.round(Math.max(a.top + 96, h * 0.52)) + 'px';
+      H.cp.style.top = (a.top + 64) + 'px';
+      H.mile.style.top = Math.round(h * 0.3) + 'px';
       const gh = Math.round(h * 0.26);
       H.o2.style.left = (a.left + 12) + 'px';
       H.o2.style.top = Math.round(a.top + (h - a.top - a.bottom) * 0.5 - gh / 2) + 'px';
@@ -2758,9 +3099,11 @@ window.plethoraBit = {
       H.title.style.top = Math.max(a.top + 40, h * 0.13) + 'px';
       H.title.querySelector('h1').style.fontSize = Math.min(84, ctx.width * 0.2) + 'px';
       H.hint.style.top = Math.min(h * 0.74, h - a.bottom - 92) + 'px';
+      if (screen === 'title') placeHint();
       H.hint.style.fontSize = (ctx.width < 360 ? 13 : 15) + 'px';
       H.stats.style.bottom = (a.bottom + 10) + 'px';
       H.result.style.top = Math.max(a.top + 50, h * 0.22) + 'px';
+      H.down.style.top = Math.max(a.top + 60, h * 0.3) + 'px';
       R.snapCamera();
     }
     ctx.onResize(layout, { immediate: true });
@@ -2773,37 +3116,75 @@ window.plethoraBit = {
         const parts = [];
         const best = bestFor(mode);
         if (best > 0) parts.push((mode === 'daily' ? 'TODAY ' : 'BEST ') + fmt(best));
-        if (save.deepest > 0) parts.push(Math.round(save.deepest) + ' M');
+        if (save.profile.deepestCp > 0) parts.push('DEEPEST ' + Math.round(save.profile.deepestCp) + ' M');
         H.statline.textContent = parts.join('  ·  ');
+        const e = sim.exp, cont = inProgress();
+        H.exp.textContent = cont ? 'EXPEDITION  ' + fmt(e.banked) + '  ·  ' + Math.round(e.cpM) + ' M  ·  ' + lifeMarks(e.lives) : '';
+        H.exp.classList.toggle('gone', !cont);
+        H.newBtn.classList.toggle('gone', !cont);
+        H.newBtn.classList.remove('armed'); H.newBtn.textContent = 'NEW EXPEDITION'; newArmed = 0;
+        H.hint.textContent = cont ? 'HOLD TO CONTINUE · LET GO TO ESCAPE' : 'HOLD TO DIVE · LET GO TO ESCAPE';
+        placeHint();
       }
     }
-    function showHud(on) { H.score.classList.toggle('hide', !on); H.o2.classList.toggle('hide', !on); if (!on) { H.mult.classList.add('hide'); H.sub.classList.add('hide'); H.up.classList.add('hide'); } }
+    // the hint sits just above the stats block, however tall it is
+    function placeHint() {
+      const st = H.stats.getBoundingClientRect(), r = ui.getBoundingClientRect ? ui.getBoundingClientRect() : { top: 0 };
+      if (st.height > 0) H.hint.style.top = Math.round(Math.min(ctx.height * 0.74, st.top - r.top - 44)) + 'px';
+    }
+    // abandoning an expedition takes two deliberate taps; its banked score still counts
+    let newArmed = 0;
+    ctx.listen(H.newBtn, 'pointerdown', e => e.stopPropagation());
+    ctx.listen(H.newBtn, 'click', e => {
+      e.stopPropagation(); audio.unlock();
+      if (screen !== 'title' || !inProgress()) return;
+      const now = performance.now();
+      if (!newArmed || now - newArmed > 3000) { newArmed = now; H.newBtn.classList.add('armed'); H.newBtn.textContent = 'TAP AGAIN TO END IT'; return; }
+      newArmed = 0;
+      finalize('abandon');
+      save.metrics.abandons++;
+      loadExpedition(true); showTitle(true);
+    });
+    function showHud(on) { H.score.classList.toggle('hide', !on); H.o2.classList.toggle('hide', !on); if (!on) { H.mult.classList.add('hide'); H.sub.classList.add('hide'); H.up.classList.add('hide'); H.brk.classList.add('hide'); H.cp.classList.add('hide'); } }
     function setMode(m) {
       if (screen === 'play' || mode === m) return;
       mode = m;
       H.modes.forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m ? 'true' : 'false'));
-      newRun();
+      if (save.exp.daily && save.exp.daily.day !== todayKey()) save.exp.daily = null;
+      loadExpedition(false);
       screen = 'title'; showResult(false); showTitle(true);
       readStanding(m);
     }
     H.modes.forEach(b => ctx.listen(b, 'click', e => { e.stopPropagation(); audio.unlock(); setMode(b.dataset.mode); }));
     H.modes.forEach(b => ctx.listen(b, 'pointerdown', e => e.stopPropagation()));
 
-    // ---- start / retry -------------------------------------------------------------
-    function beginRun() {
-      if (screen === 'result') { if (performance.now() < run.lockUntil) return false; newRun(); showResult(false); }
-      if (sim.state !== GS.READY) return false;
-      if (!sim.beginDive()) return false;
+    // ---- start / continue / retry ---------------------------------------------------------
+    function enterPlay() {
       audio.unlock(); startMusic(); audio.start();
       screen = 'play';
-      showTitle(false); showHud(true);
+      showTitle(false); showResult(false); showDown(false); showHud(true);
       attempt++;
-      // time between runs and immediate restarts (local playtest metrics only)
-      if (lastEndAt) { const gap = (performance.now() - lastEndAt) / 1000; save.metrics.restarts++; save.metrics.gapS += gap; if (gap < 4) save.metrics.quickRestarts++; lastEndAt = 0; persist(); }
+      if (lastEndAt) { const gap = (performance.now() - lastEndAt) / 1000; save.metrics.restarts++; save.metrics.gapS += gap; if (gap < 4) save.metrics.quickRestarts++; lastEndAt = 0; }
       try { ctx.platform.start({ mode, attempt }); } catch (e) { }
-      try { ctx.platform.interact({ type: 'dive' }); } catch (e) { }
+    }
+    function dive() {
+      if (!sim.beginDive()) return false;
       haptic('light');
+      try { ctx.platform.interact({ type: 'dive' }); } catch (e) { }
       return true;
+    }
+    function beginRun() {
+      if (screen === 'result') { if (performance.now() < run.lockUntil) return false; loadExpedition(true); }
+      if (screen === 'down') {
+        if (performance.now() < run.lockUntil) return false;
+        if (!sim.respawn()) return false;
+        R.resetRun(); R.snapCamera();
+        enterPlay();
+        return dive();
+      }
+      if (sim.state !== GS.READY) return false;
+      enterPlay();
+      return dive();
     }
 
     // ---- input: hold anywhere to dive, let go to escape; drag sideways to steer -------
@@ -2823,7 +3204,7 @@ window.plethoraBit = {
     function press() {
       // the first touch of a run, or a dive from a safe pocket
       if (screen !== 'play') return beginRun();
-      if (sim.state === GS.POCKET) { if (sim.beginDive()) { haptic('light'); try { ctx.platform.interact({ type: 'dive' }); } catch (e) { } } return true; }
+      if (sim.state === GS.POCKET) { dive(); return true; }
       return false;
     }
     function letGo() { if (sim.state === GS.DIVING) sim.escape(); }
@@ -2832,15 +3213,16 @@ window.plethoraBit = {
       if (e.cancelable) e.preventDefault();
       audio.unlock();
       if (ptr != null) return; // a second finger never does anything
-      if (screen === 'result' && performance.now() < run.lockUntil) return;
+      if ((screen === 'result' || screen === 'down') && performance.now() < run.lockUntil) return;
       ptr = e.pointerId;
       // pressed in the pocket (or while banking): this hold is a dive
       armed = screen !== 'play' || sim.state === GS.POCKET || sim.state === GS.BANKING;
+      if (screen === 'title' && sim.state !== GS.READY) armed = false;
       if (armed && (screen !== 'play' || sim.state === GS.POCKET)) { press(); armed = false; }
       anchor(local(e));
       try { canvas.setPointerCapture(e.pointerId); } catch (er) { }
     }, { passive: false });
-    ctx.listen(canvas, 'pointermove', e => { if (e.pointerId === ptr && sim.isPlaying() && sim.state !== GS.BANKING) steerTo(local(e)); });
+    ctx.listen(canvas, 'pointermove', e => { if (e.pointerId === ptr && sim.isPlaying()) steerTo(local(e)); });
     // lifting the finger (or losing it to the system) is always a release
     const up = e => { if (e.pointerId !== ptr) return; ptr = null; armed = false; letGo(); };
     ctx.listen(canvas, 'pointerup', up);
@@ -2875,9 +3257,9 @@ window.plethoraBit = {
     function hudScore() {
       const inPocket = sim.state === GS.POCKET || sim.state === GS.BANKING;
       const m = inPocket ? 'bank' : 'haul';
-      if (m !== hudMode) { hudMode = m; H.score.classList.toggle('bank', inPocket); H.sub.classList.toggle('hide', !inPocket || sim.run.banked <= 0); if (inPocket) H.mult.classList.add('hide'); }
-      if (inPocket && sim.run.banked > 0) H.sub.classList.remove('hide');
-      setScore(inPocket ? sim.run.banked : sim.dive.haul);
+      if (m !== hudMode) { hudMode = m; H.score.classList.toggle('bank', inPocket); H.sub.classList.toggle('hide', !inPocket || sim.exp.banked <= 0); if (inPocket) H.mult.classList.add('hide'); }
+      if (inPocket && sim.exp.banked > 0) H.sub.classList.remove('hide');
+      setScore(inPocket ? sim.exp.banked : sim.dive.haul);
     }
     let o2Shown = -1, o2Cls = '', notchShown = -1, upShown = false;
     function hudO2() {
@@ -2899,62 +3281,112 @@ window.plethoraBit = {
       H.fly.classList.remove('go'); void H.fly.offsetWidth; H.fly.classList.add('go');
     }
 
-    // ---- results -------------------------------------------------------------------
+    // ---- results ----------------------------------------------------------------------
     function showResult(on) {
       H.result.classList.toggle('gone', !on);
       if (on) { void H.result.offsetWidth; H.result.classList.remove('hide'); } else H.result.classList.add('hide');
     }
-    function finishRun() {
-      if (run.finished) return;
-      run.finished = true;
-      const r = sim.run, score = r.banked, depth = Math.round(r.depthM);
-      // persistence: personal best, deepest, local metrics
-      save.runs++;
+    function showDown(on) {
+      H.down.classList.toggle('gone', !on);
+      if (on) { void H.down.offsetWidth; H.down.classList.remove('hide'); } else H.down.classList.add('hide');
+    }
+    // the profile follows the expedition as it goes
+    function profileUpdate() {
+      const P = save.profile, e = sim.exp;
+      P.deepest = Math.max(P.deepest, Math.round(e.maxM));
+      P.deepestCp = Math.max(P.deepestCp, Math.round(e.cpM));
+      P.bestClean = Math.max(P.bestClean, e.bestClean);
+    }
+    // an expedition ends (all lives lost, or abandoned): its banked score is submitted once
+    function finalize(why) {
+      const e = sim.exp;
+      if (e._final) return;
+      e._final = true;
+      const score = e.banked, depth = Math.round(e.cpM);
+      const P = save.profile;
       const prevBest = bestFor(mode);
       run.newBest = score > prevBest && score > 0;
-      if (score > save.best) save.best = score;
+      P.best = Math.max(P.best, score); P.expeditions++;
       if (cloudBest[mode] != null) cloudBest[mode] = Math.max(cloudBest[mode], score);
-      save.deepest = Math.max(save.deepest, depth);
       if (mode === 'daily') { const day = todayKey(); if (save.daily.day !== day) save.daily = { day, best: 0 }; save.daily.best = Math.max(save.daily.best, score); }
-      const M = save.metrics;
-      M.runs++; M.timeS += sim.runT; M.depthM += r.depthM; M.deaths[r.cause] = (M.deaths[r.cause] || 0) + 1;
-      M.dives += r.dives; M.banks += r.banks; M.lost += r.lost; M.vents += r.vents; M.ventsMissed += r.ventsMissed; M.shocks += r.shocks; M.steals += r.steals;
-      M.graceSaves += r.graceSaves; M.attacks += r.attacks; M.dodges += r.dodges; M.nearMisses += r.nearMisses;
-      for (const v of r.diveS) M.diveS += v; for (const v of r.escapeS) M.escapeS += v;
-      for (const k of ['pearl', 'relic', 'abyssal']) M.treasure[k] += r.count[k];
-      if (sim.runT < 20) M.earlyDeaths++;
-      if (run.newBest) { M.bests++; M.bestGain += score - prevBest; }
+      profileUpdate();
+      save.exp[mode] = null;
+      save.metrics.expeditions++; save.metrics.timeS += sim.runT;
       lastEndAt = performance.now();
       persist();
-
-      H.rs.textContent = fmt(score);
-      H.rd.textContent = depth + ' M';
-      const best = Math.max(prevBest, score);
-      H.rb.textContent = fmt(best) + (run.newBest ? '  NEW' : '');
-      H.rb.classList.toggle('new', run.newBest);
-      H.cause.textContent = (CAUSE_TEXT[r.cause] || '') + (r.lost > 0 ? '  ·  ' + fmt(r.lost) + ' LOST' : '');
-      H.again.classList.add('hide');
-      showResult(true); showHud(false);
-      screen = 'result';
-      run.lockUntil = performance.now() + 700;
-      ctx.timeout(() => { if (screen === 'result') H.again.classList.remove('hide'); }, 700);
-      R.setFade(0.82);
-
-      // record: one submit per run, fenced to this attempt; replay never waits on it
-      const myAttempt = attempt;
-      if (scoreTrack && !run.submitted) {
-        run.submitted = true;
-        try { scoreTrack.set(score); } catch (e) { }
-        const ch = RECORD[mode];
-        Promise.resolve().then(() => scoreTrack.submit(ch, { label: fmt(score), metadata: { mode, depth, cause: r.cause, dives: r.dives } }))
+      if (scoreTrack && score > 0) {
+        try { scoreTrack.set(score); } catch (er) { }
+        const ch = RECORD[mode], myAttempt = attempt;
+        Promise.resolve().then(() => scoreTrack.submit(ch, { label: fmt(score), metadata: { mode, depth, dives: e.dives, escapes: e.escapes, why } }))
           .then(res => { if (res && res.isPersonalBest && !destroyed && mode === 'free') cloudBest.free = Math.max(cloudBest.free || 0, score); })
           .catch(err => {
             if (destroyed || myAttempt !== attempt) return;
-            try { ctx.platform.error({ stage: 'record', message: String((err && (err.code || err.message)) || err) }); } catch (e) { }
+            try { ctx.platform.error({ stage: 'record', message: String((err && (err.code || err.message)) || err) }); } catch (er) { }
           });
       }
-      try { ctx.platform.complete({ score, mode, depth, cause: r.cause, dives: r.dives }); } catch (e) { }
-      if (run.newBest && score >= 1500) { try { ctx.pulse.complete({ score, mode, depth, implicitText: fmt(score) + ' from ' + depth + ' m down' }); } catch (e) { } }
+      try { ctx.platform.complete({ score, mode, depth, dives: e.dives, why }); } catch (er) { }
+      if (run.newBest && score >= 1500) { try { ctx.pulse.complete({ score, mode, depth, implicitText: fmt(score) + ' banked, ' + depth + ' m down' }); } catch (er) { } }
+      return prevBest;
+    }
+    function finishRun() {
+      if (run.finished) return;
+      run.finished = true;
+      const e = sim.exp, r = sim.run;
+      const prevBest = finalize('over');
+      H.rs.textContent = fmt(e.banked);
+      H.rd.textContent = Math.round(e.cpM) + ' M';
+      const best = Math.max(prevBest, e.banked);
+      H.rb.textContent = fmt(best) + (run.newBest ? '  NEW' : '');
+      H.rb.classList.toggle('new', run.newBest);
+      H.rx.textContent = [e.escapes + ' ESCAPES', e.rare + ' RARE', e.dodges + ' DODGES', e.bestClean > 1 ? e.bestClean + ' CLEAN IN A ROW' : ''].filter(Boolean).join('  ·  ');
+      H.cause.textContent = (CAUSE_TEXT[r.cause] || '') + (r.lost > 0 ? '  ·  ' + fmt(r.lost) + ' LOST' : '');
+      H.again.classList.add('hide');
+      showDown(false); showResult(true); showHud(false);
+      screen = 'result';
+      run.lockUntil = performance.now() + 900;
+      ctx.timeout(() => { if (screen === 'result') H.again.classList.remove('hide'); }, 900);
+      R.setFade(0.82);
+    }
+    // a lost dive: what was carried is gone, the checkpoint and the bank are not
+    function downCard() {
+      const e = sim.exp, r = sim.run;
+      H.dc.textContent = CAUSE_TEXT[r.cause] || '';
+      H.dl.textContent = r.lost > 0 ? '−' + fmt(r.lost) : 'NOTHING LOST';
+      H.dv.textContent = lifeMarks(e.lives);
+      H.db.textContent = 'BANKED ' + fmt(e.banked) + ' IS SAFE';
+      H.da.textContent = 'HOLD TO DIVE AGAIN FROM ' + Math.round(e.cpM) + ' M';
+      H.da.classList.add('hide');
+      showDown(true); showHud(false);
+      screen = 'down';
+      run.lockUntil = performance.now() + 700;
+      ctx.timeout(() => { if (screen === 'down') H.da.classList.remove('hide'); }, 700);
+      R.setFade(0.6);
+      lastEndAt = performance.now();
+    }
+    // the short, quiet breakdown after a bank: why the number is what it is
+    function showBreakdown(e) {
+      const rows = [];
+      const row = (k, v, extra) => { if (v > 0) rows.push(k + ' <b>' + (rows.length ? '+' : '') + fmt(v) + '</b>' + (extra ? ' <i>' + extra + '</i>' : '')); };
+      row('TREASURE', e.treasure);
+      row('DEPTH', e.depth);
+      row('COMBO', e.combo);
+      const sk = []; if (e.notes.dodge) sk.push('DODGE'); if (e.notes.near) sk.push('NEAR MISS'); if (e.notes.precision) sk.push('PRECISION'); if (e.notes.chain) sk.push('CHAIN'); if (e.notes.opening) sk.push('OPENING');
+      row('SKILL', e.skill, sk.slice(0, 2).join(' · '));
+      const ex = []; if (e.parts.clean) ex.push('CLEAN'); if (e.parts.pursuit) ex.push('CHASED'); if (e.parts.held) ex.push('HELD');
+      row('ESCAPE', e.escape, ex.join(' · '));
+      if (rows.length < 2) return;
+      H.brk.innerHTML = rows.join('<br>');
+      H.brk.classList.remove('hide'); run.brkT = 2.8;
+    }
+    function milestone(z) {
+      const P = save.profile;
+      if (P.milestones.includes(z)) return;
+      P.milestones.push(z); persist();
+      if (z === 0) return;
+      H.mile.children[0].textContent = CFG.ZONES[z].name;
+      H.mile.children[1].textContent = CFG.ZONES[z].m + ' M  ·  ×' + CFG.ZONES[z].mult + ' DEPTH';
+      H.mile.classList.remove('hide'); run.mileT = 2.6;
+      try { ctx.platform.milestone('zone-' + CFG.ZONES[z].name.toLowerCase()); } catch (er) { }
     }
 
     // ---- events from the simulation -> feedback -----------------------------------------
@@ -2971,10 +3403,14 @@ window.plethoraBit = {
             else { audio.abyssal(panOf(e.x)); haptic('success'); R.flash(0.3); try { ctx.platform.milestone('abyssal'); } catch (er) { } }
             pulseScore();
             if (e.mult > 1) { H.mult.textContent = '×' + e.mult; H.mult.classList.remove('hide'); }
+            if (e.trove) save.profile.found.trove++; else if (e.hidden) save.profile.found.cache++; else save.profile.found[e.kind]++;
+            save.profile.treasures++;
+            if (e.kind === 'abyssal' || e.trove || e.hidden) save.profile.rare++;
+            if (e.why && e.why.indexOf('chain') >= 0) { haptic('success'); R.flash(0.1, [1, 0.9, 0.6]); }
             try { ctx.platform.interact({ type: 'collect', kind: e.kind }); } catch (er) { }
             break;
           case 'streakEnd': H.mult.classList.add('hide'); break;
-          case 'dive': if (music) try { music.setIntensity(0.2, { fadeMs: 800 }); } catch (er) { } break;
+          case 'dive': run.brkT = Math.min(run.brkT, 0.9); if (music) try { music.setIntensity(0.2, { fadeMs: 800 }); } catch (er) { } break;
           case 'escape':
             audio.escape(); haptic('medium');
             R.onEscape();
@@ -2984,11 +3420,20 @@ window.plethoraBit = {
             audio.bank(e.haul >= 300); haptic('success');
             R.onBank(); R.burst(sim.diver.x, sim.diver.y + 0.4, [1, 0.88, 0.55], Math.min(60, 12 + e.haul / 15), 3.5, 1.2);
             if (e.haul > 0) fly('+' + fmt(e.haul));
+            showBreakdown(e);
+            save.profile.totalBanked += e.haul;
             pulseScore();
             try { ctx.platform.interact({ type: 'bank', haul: e.haul }); } catch (er) { }
             if (e.haul >= 500) { try { ctx.platform.milestone('big-haul'); } catch (er) { } }
             break;
-          case 'checkpoint': audio.checkpoint(); break;
+          case 'checkpoint':
+            audio.checkpoint(); haptic('medium'); R.onCheckpoint();
+            H.cp.textContent = Math.round(e.depthM) + ' M' + (e.held > 0 ? '  ·  HAUL HELD' : '');
+            H.cp.classList.remove('hide'); run.cpT = 1.6;
+            try { ctx.platform.interact({ type: 'checkpoint', n: e.n }); } catch (er) { }
+            break;
+          case 'persist': profileUpdate(); storeExpedition(); break;
+          case 'reveal': R.onReveal(e.x, e.y); audio.pearl(panOf(e.x)); break;
           case 'vent':
             R.onBreath(e.x, e.y, false); audio.breath(panOf(e.x), false); haptic('light');
             try { ctx.platform.interact({ type: 'vent' }); } catch (er) { }
@@ -3029,7 +3474,9 @@ window.plethoraBit = {
           case 'dodge':
             if (!e.genuine) break;
             audio.dodge(e.close);
-            if (e.close) { run.slow = 0.3; R.push(1); R.burst(sim.diver.x, sim.diver.y, [1, 0.95, 0.75], 14, 3, 0.8); haptic('light'); pulseScore(); }
+            save.profile.dodges++;
+            if (e.close) { run.slow = 0.3; R.push(1); R.burst(sim.diver.x, sim.diver.y, [1, 0.95, 0.75], 14, 3, 0.8); haptic('light'); }
+            pulseScore();
             break;
           case 'death':
             R.onDeath(e.cause);
@@ -3053,7 +3500,7 @@ window.plethoraBit = {
       // a brief slow moment after a genuinely close escape from the jaws
       let scale = 1;
       if (run.slow > 0) { run.slow -= dt; scale = 0.4; }
-      if (keyAxis !== 0 && sim.isPlaying() && sim.state !== GS.BANKING) sim.steer(sim.diver.tx - sim.diver.nudge + keyAxis * 9 * dt);
+      if (keyAxis !== 0 && sim.isPlaying()) sim.steer(sim.diver.tx - sim.diver.nudge + keyAxis * 9 * dt);
       // a hold that began while banking becomes the next dive the moment the pocket is ready
       if (armed && sim.state === GS.POCKET && (ptr != null || keyHold)) { armed = false; press(); }
       acc += dt * scale;
@@ -3066,10 +3513,15 @@ window.plethoraBit = {
       }
       if (acc > STEP * 4) acc = 0;
       if (sim.state === GS.OVER && screen === 'play') finishRun();
+      if (sim.state === GS.DOWN && screen === 'play') downCard();
       if (screen === 'play') {
         hudScore(); hudO2();
-        if (scoreTrack) { try { if (scoreTrack.value !== sim.run.banked) scoreTrack.set(sim.run.banked); } catch (e) { } }
+        if (sim.active()) milestone(sim.zone());
+        if (scoreTrack) { try { if (scoreTrack.value !== sim.exp.banked) scoreTrack.set(sim.exp.banked); } catch (e) { } }
       }
+      if (run.brkT > 0 && (run.brkT -= dt) <= 0) H.brk.classList.add('hide');
+      if (run.cpT > 0 && (run.cpT -= dt) <= 0) H.cp.classList.add('hide');
+      if (run.mileT > 0 && (run.mileT -= dt) <= 0) H.mile.classList.add('hide');
       const threat = R.threat || 0;
       audio.update(dt, clamp(sim.depthM() / 1200, 0, 1), threat, clamp(sim.mon.eye, 0, 1), sim.mon.attack ? 1 : 0, clamp(sim.o2 / CFG.O2.max, 0, 1), sim.active());
       if (music && Math.abs(threat - lastThreat) > 0.08) { lastThreat = threat; try { music.setIntensity(0.15 + threat * 0.6, { fadeMs: 600 }); } catch (e) { } }
@@ -3086,7 +3538,7 @@ window.plethoraBit = {
     ctx.timeout(() => { if (screen === 'title') showTitle(true); }, 1200);
 
     // dev hooks for the headless tests
-    if (window.__GREED_DEV) window.__greed = { sim, R, get screen() { return screen; }, setMode, save: () => save, toScreen: (x, y) => R.worldToScreen(x, y, {}), unitsPerPx: () => R.unitsPerPx(), G: { CFG, JELLY, GS, clamp, makeRng }, input: () => ({ ptr, armed, keyHold }) };
+    if (window.__GREED_DEV) window.__greed = { sim, R, get screen() { return screen; }, setMode, save: () => save, toScreen: (x, y) => R.worldToScreen(x, y, {}), unitsPerPx: () => R.unitsPerPx(), G: { CFG, JELLY, GS, clamp, makeRng }, input: () => ({ ptr, armed, keyHold }), loadExpedition, storeExpedition };
   }
 };
 

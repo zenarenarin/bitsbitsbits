@@ -11,7 +11,7 @@ const root = path.join(__dirname, '..');
 const out = process.argv[2] || '/tmp/greed.mp4';
 const seeds = [+(process.argv[3] || 1003), +(process.argv[4] || 1001)];
 const FPS = 30, W = 402, H = 874, DPR = +(process.env.DPR || 2);
-const RUNS = (process.env.RUNS || 'skilled:90,novice:60').split(',').map(r => r.split(':'));
+const RUNS = (process.env.RUNS || 'human:110').split(',').map(r => r.split(':'));
 const SHOTS = process.env.SHOTS; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const types = { '.js': 'text/javascript', '.html': 'text/html', '.ttf': 'font/ttf' };
 const srv = http.createServer((q, r) => { const f = path.join(root, decodeURIComponent(q.url.split('?')[0])); fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d); }); }).listen(0);
@@ -53,9 +53,9 @@ const POLICY = `(() => {
     frame++; if (process.env.DBG && frame % 150 === 0) console.log('frame', frame);
   };
   const secs = async s => { const n = Math.round(s * FPS); for (let i = 0; i < n; i++) await tick(); };
-  const fy = H * 0.74;
+  const fy = H * 0.5;
   const seenShot = {};
-  const KEYS = /^(collect:relic|collect:abyssal|attack:\w+:telegraph|attack:\w+:execute|steal|shock|escape|bank|vent|turnBack|gasp|guard|state:POCKET|death)/;
+  const KEYS = /^(collect:relic|collect:abyssal|attack:\w+:telegraph|attack:\w+:execute|steal|shock|escape|bank|vent|turnBack|gasp|guard|checkpoint|reveal|trove|state:POCKET|state:DOWN|death)/;
   for (let ri = 0; ri < RUNS.length; ri++) {
     const [arch, capS] = RUNS[ri];
     let fx = W / 2, held = false;
@@ -65,7 +65,17 @@ const POLICY = `(() => {
     for (let i = 0; i < FPS * +capS; i++) {
       const want = await p.evaluate(() => window.__bot.want(1 / 30));
       st = await p.evaluate(() => { const g = window.__greed, s = g.sim; return { tx: s.diver.tx - s.diver.nudge, upp: g.unitsPerPx(), state: s.state, screen: g.screen }; });
-      if (st.state === 'DYING' || st.state === 'GAME_OVER') break;
+      if (st.state === 'DYING' || st.state === 'DOWN' || st.state === 'GAME_OVER') {
+        // a lost dive: the card, then a hold dives again from the checkpoint (the expedition goes on)
+        if (held) { await p.mouse.up(); held = false; await p.evaluate(() => window.__bot.finger(0, 0, false)); }
+        for (let k = 0; k < FPS * 6; k++) { await tick(); const sc = await p.evaluate(() => window.__greed.screen); if (sc === 'down' || sc === 'result') break; }
+        if (await p.evaluate(() => window.__greed.screen === 'result')) break;
+        await secs(1.6);
+        await p.mouse.move(fx, fy); await p.mouse.down(); held = true;
+        await p.evaluate(([x, y]) => window.__bot.finger(x, y, true), [fx, fy]);
+        await tick();
+        continue;
+      }
       // hold to dive, release to escape: the finger goes down and up for real
       if (want.hold && !held) { await p.mouse.move(fx, fy); await p.mouse.down(); held = true; }
       else if (!want.hold && held && st.state === 'DIVING') { await p.mouse.up(); held = false; }
@@ -88,15 +98,13 @@ const POLICY = `(() => {
     }
     if (held) { await p.mouse.up(); held = false; }
     await p.evaluate(() => window.__bot.finger(0, 0, false));
-    // if the cap ended the run first, let it end the honest way: the air runs out
-    if (await p.evaluate(() => window.__greed.sim.active())) await p.evaluate(() => { const s = window.__greed.sim; s.world.vents.forEach(v => { v.cool = 99; }); s.o2 = 0.4; });
-    for (let i = 0; i < FPS * 14; i++) { await tick(); if (await p.evaluate(() => window.__greed.screen === 'result')) break; }
-    const r = await p.evaluate(() => { const s = window.__greed.sim; return { cause: s.run.cause, banked: s.run.banked, lost: s.run.lost, depthM: Math.round(s.run.depthM), dives: s.run.dives, banks: s.run.banks, attacks: s.run.attacks, dodges: s.run.dodges }; });
+    // if the cap came first, the last dive ends the honest way: let go and bank it
+    for (let i = 0; i < FPS * 14; i++) { await tick(); const s = await p.evaluate(() => { const g = window.__greed; return g.screen + ':' + g.sim.state; }); if (s.startsWith('result') || s.endsWith('POCKET') || s.startsWith('down')) break; }
+    const r = await p.evaluate(() => { const s = window.__greed.sim, e = s.exp; return { banked: e.banked, cpM: Math.round(e.cpM), lives: e.lives, depthM: Math.round(s.run.depthM), dives: s.run.dives, banks: s.run.banks, deaths: s.run.deaths, attacks: s.run.attacks, dodges: s.run.dodges }; });
     console.log(arch, JSON.stringify(r), 'at', (frame / FPS).toFixed(1) + 's');
     await secs(2.5);
-    if (SHOTS && ri === 0) await p.screenshot({ path: path.join(SHOTS, String(frame).padStart(5, '0') + '_result.png') });
-    // the next run starts with a touch on the results screen
-    if (ri < RUNS.length - 1) { await p.mouse.move(W / 2, fy); }
+    // the next run is a new expedition
+    if (ri < RUNS.length - 1) { await p.evaluate(() => { const g = window.__greed; if (g.screen !== 'result') { g.loadExpedition(true); } }); await p.mouse.move(W / 2, fy); }
   }
   ff.stdin.end();
   await new Promise(r => ff.on('close', r));
