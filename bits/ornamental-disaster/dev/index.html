@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Ornamental Disaster (dev)</title>
+<style>html,body{margin:0;height:100%;background:#222;overflow:hidden}#bit{position:absolute;inset:0;overflow:hidden;touch-action:none}
+@font-face{font-family:"Bebas Neue";src:url(vendor/bebas.ttf)}@font-face{font-family:"DM Serif Display";src:url(vendor/serif.ttf)}@font-face{font-family:"Nunito Sans";src:url(vendor/nunito.ttf)}</style></head>
+<body><div id="bit"></div><script>window.__OD_DEV = true;</script><script src="../main.js"></script>
+<script>
+// A small stand-in for the Plethora runtime: only what this Bit uses. ?frame=legacy gives the older safe frame.
+const host = document.getElementById('bit'), q = new URLSearchParams(location.search), log = window.__log = [];
+const phone = q.get('frame') !== 'legacy', cleanups = [], call = n => (...a) => { log.push([n, ...a]); };
+const place = (e, o) => { e.style.position = 'absolute'; e.style.inset = '0'; e.style.width = e.style.height = '100%'; e.style.zIndex = { background: 0, content: 10, overlay: 20 }[o.layer] || 10; e.style.pointerEvents = o.input === 'passthrough' ? 'none' : 'auto'; e.style.touchAction = o.touchAction || ''; host.appendChild(e); return e; };
+const surfaces = [];
+const ctx = {
+  get width() { return host.clientWidth; }, get height() { return host.clientHeight; }, dpr: devicePixelRatio, nativeDpr: devicePixelRatio,
+  safeArea: phone ? { top: 62, right: 0, bottom: 34, left: 0 } : { top: 0, right: 0, bottom: 120, left: 0 }, contentSafeArea: phone ? { top: 62, right: 0, bottom: 108.5, left: 0 } : undefined,
+  capabilities: { audio: true, haptics: true, storage: true }, container: host,
+  createCanvas2D(o) { const c = place(document.createElement('canvas'), o); const f = () => { const d = Math.min(o.maxDpr || 1, devicePixelRatio); c.width = ctx.width * d; c.height = ctx.height * d; c.getContext('2d').setTransform(d, 0, 0, d, 0, 0); }; f(); surfaces.push(f); return c; },
+  createRoot(o) { const d = place(document.createElement('div'), o); d.className = o.className || ''; return d; },
+  listen(t, ev, fn, o) { t.addEventListener(ev, fn, o); }, input: { activate(t, fn) { t.addEventListener('click', fn); } },
+  onResize(cb, o) { const f = () => { surfaces.forEach(s => s()); cb({}); }; addEventListener('resize', f); if (o && o.immediate) f(); },
+  timeout: (fn, ms) => { setTimeout(fn, ms); }, onDestroy(fn) { cleanups.push(fn); }, markVisualReady: call('visual'),
+  loadScript: () => new Promise((ok, no) => { if (q.has('nolib')) return no(new Error('blocked')); const s = document.createElement('script'); s.src = 'vendor/matter.min.js'; s.onload = () => ok(); s.onerror = no; document.head.appendChild(s); }),
+  loadFont: async () => null,
+  storage: { get: k => JSON.parse(localStorage.getItem('od_' + k)), set: (k, v) => localStorage.setItem('od_' + k, JSON.stringify(v)) },
+  platform: Object.fromEntries(['ready', 'start', 'interact', 'milestone', 'complete', 'fail', 'error', 'haptic', 'setScore'].map(n => [n, call(n)])),
+  game: {
+    score() { let v = 0; return { set(x) { v = x; }, reset() { v = 0; }, get value() { return v; }, submit: async (c) => { log.push(['submit', c, v]); if (q.has('offline')) throw new Error('offline'); }, rank: async () => ({ viewerRank: null }), leaderboard: async () => ({ rows: [], viewerRank: null }) }; },
+    loop(o) { let last = performance.now(), acc = 0; const step = 1000 / 60, f = t => { acc += Math.min(80, t - last); last = t; let n = 0; while (acc >= step && n++ < 4) { o.fixedUpdate(step); acc -= step; } if (n > 4) acc = 0; o.render(0); requestAnimationFrame(f); }; requestAnimationFrame(f); }
+  }
+};
+window.__destroy = () => cleanups.forEach(f => f());
+window.plethoraBit.init(ctx).catch(e => { console.error(e); window.__initError = String(e.stack || e); });
+</script></body></html>

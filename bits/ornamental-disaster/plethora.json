@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "runtime": "plethora-bit@2",
+  "entry": "main.js",
+  "title": "Ornamental Disaster",
+  "description": "Hang one more ornament. Every branch bends by weight times reach, and the tree tips when its balance leaves the stand. Bank your score, or get greedy and lose the lot.",
+  "tags": ["arcade", "physics", "christmas", "balance", "risk"],
+  "permissions": ["audio", "haptics", "storage"],
+  "dependencies": ["matter-js@0.20.0"],
+  "display": "fullscreen",
+  "onboarding": { "kind": "immersive", "version": 1 },
+  "tuning": {
+    "schemaVersion": 1,
+    "groups": { "difficulty": { "label": "Difficulty" }, "feel": { "label": "Feel" } },
+    "knobs": {
+      "branch_strength": { "label": "Branch strength", "type": "number", "default": 1, "min": 0.7, "max": 1.4, "step": 0.05, "group": "difficulty", "intent": "difficulty", "apply": "restart" },
+      "stand_width": { "label": "Stand width (tipping point)", "type": "number", "default": 34, "min": 24, "max": 50, "step": 1, "group": "difficulty", "intent": "difficulty", "apply": "restart" },
+      "heavy_rate": { "label": "How often heavy baubles come", "type": "number", "default": 1, "min": 0.4, "max": 2, "step": 0.1, "group": "difficulty", "intent": "gameplay", "apply": "restart" },
+      "collapse_jolt": { "label": "Screen jolt on impact", "type": "number", "default": 1, "min": 0, "max": 1.5, "step": 0.1, "group": "feel", "intent": "feel", "apply": "restart" }
+    }
+  },
+  "memory": {
+    "records": {
+      "score": { "label": "Banked", "valueType": "number", "order": "desc", "format": "integer", "periods": ["daily", "weekly", "all_time"], "scopes": ["following", "global"], "dedupe": "best_per_user" }
+    }
+  }
+}
