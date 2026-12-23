@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "runtime": "plethora-bit@2",
+  "entry": "main.js",
+  "title": "Carom Yard",
+  "description": "Two toy tanks, one felt-table maze, shells that bounce off every wall. One hit ends the round. Duel a friend, or clear the pins alone.",
+  "tags": ["multiplayer", "arcade", "action"],
+  "permissions": ["room", "haptics", "audio"],
+  "dependencies": [],
+  "display": "fullscreen",
+  "onboarding": {
+    "kind": "one_line",
+    "version": 1,
+    "message": "Left thumb drives, right thumb fires. Shells bounce."
+  },
+  "room": {
+    "maxPlayers": 2,
+    "streamHz": 20,
+    "join": "together",
+    "lobby": "bit",
+    "state": { "host": ["r/"], "owner": ["v/"] }
+  }
+}
