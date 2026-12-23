@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 const PHYS = {
-  G: 20, JVX: 3.8, JVY: 8.2, WALK: 2.7, LIP: 0.3, HANG: 1.0, GRAB_R: 0.85,
+  G: 20, JVX: 3.8, JVY: 8.2, WALK: 2.7, LIP: 0.3, HANG: 1.0, GRAB_R: 1.15, PULL_R: 2.6, PULL_A: 22,
   COYOTE: 0.12, BUFFER: 0.14, TERM: -26, DT: 1 / 120, RELEASE_UP: 1.5, RELEASE_K: 1.06
 };
 
@@ -115,22 +115,35 @@ function playerStep(p, W, t, dt, held, pressed) {
     p.x += p.vx * dt; p.y += p.vy * dt; p.airT += dt;
 
     if (held && t - p.leftT > 0.03) {
-      const hx = p.x, hy = p.y + PHYS.HANG;
+      // Hands up: a ring anywhere along the raised arms or the upper body is
+      // caught, and a ring within reach draws the courier gently towards it,
+      // so a near miss becomes a catch instead of a fall.
+      let pull = null, pullD = 1e9;
       for (const h of W.handlesNear(p.x)) {
-        if (hx < h.xmin - 1 || hx > h.xmax + 1 || hy < h.ymin - 1 || hy > h.ymax + 1) continue;
+        if (p.x < h.xmin - 3 || p.x > h.xmax + 3 || p.y + 1 < h.ymin - 3 || p.y + 1 > h.ymax + 3) continue;
         if ((p.cd[h.id] || 0) > t) continue;
         if (!h.pos(t, _h1)) continue;
-        const d = Math.hypot(_h1.x - hx, _h1.y - hy);
+        // distance from the ring to the segment chest .. hands
+        const dx = _h1.x - p.x;
+        const sy = clamp(_h1.y - p.y, 0.55, PHYS.HANG + 0.25);
+        const d = Math.hypot(dx, _h1.y - (p.y + sy));
         if (d < PHYS.GRAB_R) {
           if (!h.pos(tp, _h2)) { _h2.x = _h1.x; _h2.y = _h1.y; }
           p.hvx = (_h1.x - _h2.x) / dt; p.hvy = (_h1.y - _h2.y) / dt;
-          p.ev.push({ type: 'grab', handle: h, impact: Math.hypot(p.vx - p.hvx, p.vy - p.hvy) });
+          p.ev.push({ type: 'grab', handle: h, impact: Math.hypot(p.vx - p.hvx, p.vy - p.hvy), fromX: p.x, fromY: p.y });
           p.mode = 'hang'; p.handle = h; p.grabT = t;
           p.x = _h1.x; p.y = _h1.y - PHYS.HANG;
           return;
         }
+        const dh = Math.hypot(dx, _h1.y - (p.y + PHYS.HANG));
+        if (dh < PHYS.PULL_R && dh < pullD) { pullD = dh; pull = h; p.pullX = _h1.x; p.pullY = _h1.y; }
       }
-    }
+      p.reach = pull;
+      if (pull) {
+        const k = PHYS.PULL_A * (1 - pullD / PHYS.PULL_R) * dt / Math.max(0.3, pullD);
+        p.vx += (p.pullX - p.x) * k; p.vy += (p.pullY - (p.y + PHYS.HANG)) * k;
+      }
+    } else p.reach = null;
 
     let best = null, bestTau = 2, bestS = 0;
     const x0 = Math.min(ox, p.x), x1 = Math.max(ox, p.x);

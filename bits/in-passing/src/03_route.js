@@ -465,7 +465,7 @@ function* buildRouteSteps(spec, opts) {
   letters.sort((a, b) => a.x - b.x);
   letters.forEach((l, i) => { l.id = i; });
   const W = makeWorld(systems, letters, waters);
-  W.spec = spec; W.modules = modules; W.brisk = Math.round(brisk * 1.12 + 3); W.start = start.surfaces[0];
+  W.spec = spec; W.modules = modules; W.brisk = Math.round(brisk * 1.3 + 6); W.start = start.surfaces[0];
   W.goal = fin.systems[0].surfaces[0]; W.finalX = fin.end.x;
   return W;
 }

@@ -346,7 +346,7 @@ function sysSpan(sys) {
 // ---------------------------------------------------------------------------
 
 const PHYS = {
-  G: 20, JVX: 3.8, JVY: 8.2, WALK: 2.7, LIP: 0.3, HANG: 1.0, GRAB_R: 0.85,
+  G: 20, JVX: 3.8, JVY: 8.2, WALK: 2.7, LIP: 0.3, HANG: 1.0, GRAB_R: 1.15, PULL_R: 2.6, PULL_A: 22,
   COYOTE: 0.12, BUFFER: 0.14, TERM: -26, DT: 1 / 120, RELEASE_UP: 1.5, RELEASE_K: 1.06
 };
 
@@ -451,22 +451,35 @@ function playerStep(p, W, t, dt, held, pressed) {
     p.x += p.vx * dt; p.y += p.vy * dt; p.airT += dt;
 
     if (held && t - p.leftT > 0.03) {
-      const hx = p.x, hy = p.y + PHYS.HANG;
+      // Hands up: a ring anywhere along the raised arms or the upper body is
+      // caught, and a ring within reach draws the courier gently towards it,
+      // so a near miss becomes a catch instead of a fall.
+      let pull = null, pullD = 1e9;
       for (const h of W.handlesNear(p.x)) {
-        if (hx < h.xmin - 1 || hx > h.xmax + 1 || hy < h.ymin - 1 || hy > h.ymax + 1) continue;
+        if (p.x < h.xmin - 3 || p.x > h.xmax + 3 || p.y + 1 < h.ymin - 3 || p.y + 1 > h.ymax + 3) continue;
         if ((p.cd[h.id] || 0) > t) continue;
         if (!h.pos(t, _h1)) continue;
-        const d = Math.hypot(_h1.x - hx, _h1.y - hy);
+        // distance from the ring to the segment chest .. hands
+        const dx = _h1.x - p.x;
+        const sy = clamp(_h1.y - p.y, 0.55, PHYS.HANG + 0.25);
+        const d = Math.hypot(dx, _h1.y - (p.y + sy));
         if (d < PHYS.GRAB_R) {
           if (!h.pos(tp, _h2)) { _h2.x = _h1.x; _h2.y = _h1.y; }
           p.hvx = (_h1.x - _h2.x) / dt; p.hvy = (_h1.y - _h2.y) / dt;
-          p.ev.push({ type: 'grab', handle: h, impact: Math.hypot(p.vx - p.hvx, p.vy - p.hvy) });
+          p.ev.push({ type: 'grab', handle: h, impact: Math.hypot(p.vx - p.hvx, p.vy - p.hvy), fromX: p.x, fromY: p.y });
           p.mode = 'hang'; p.handle = h; p.grabT = t;
           p.x = _h1.x; p.y = _h1.y - PHYS.HANG;
           return;
         }
+        const dh = Math.hypot(dx, _h1.y - (p.y + PHYS.HANG));
+        if (dh < PHYS.PULL_R && dh < pullD) { pullD = dh; pull = h; p.pullX = _h1.x; p.pullY = _h1.y; }
       }
-    }
+      p.reach = pull;
+      if (pull) {
+        const k = PHYS.PULL_A * (1 - pullD / PHYS.PULL_R) * dt / Math.max(0.3, pullD);
+        p.vx += (p.pullX - p.x) * k; p.vy += (p.pullY - (p.y + PHYS.HANG)) * k;
+      }
+    } else p.reach = null;
 
     let best = null, bestTau = 2, bestS = 0;
     const x0 = Math.min(ox, p.x), x1 = Math.max(ox, p.x);
@@ -996,7 +1009,7 @@ function* buildRouteSteps(spec, opts) {
   letters.sort((a, b) => a.x - b.x);
   letters.forEach((l, i) => { l.id = i; });
   const W = makeWorld(systems, letters, waters);
-  W.spec = spec; W.modules = modules; W.brisk = Math.round(brisk * 1.12 + 3); W.start = start.surfaces[0];
+  W.spec = spec; W.modules = modules; W.brisk = Math.round(brisk * 1.3 + 6); W.start = start.surfaces[0];
   W.goal = fin.systems[0].surfaces[0]; W.finalX = fin.end.x;
   return W;
 }
@@ -2322,6 +2335,9 @@ function buildSystemView(stage, kit, sys, rng, view) {
       h.pos(tt, o);
       setStrip(rope, p.px, p.py, o.x, o.y + 0.25);
       ring.position.set(o.x, o.y, 0.08);
+      // a ring within reach of held-up hands swells a little: it is yours to catch
+      const want = view.focus === h ? 1.3 + Math.sin(tt * 18) * 0.06 : 1;
+      ring.scale.setScalar(ring.scale.x + (want - ring.scale.x) * 0.3);
     };
     v.ring = ring;
     v.cx = p.px; v.reach = p.L + 4;
@@ -2343,7 +2359,7 @@ function buildSystemView(stage, kit, sys, rng, view) {
       sys.handles.forEach((h, i) => {
         const vis = h.pos(tt, o);
         items[i].tr.visible = items[i].ring.visible = vis;
-        if (vis) { items[i].ring.position.set(o.x, o.y, 0.08); items[i].tr.position.set(o.x, o.y + 0.55, 0.06); }
+        if (vis) { items[i].ring.position.set(o.x, o.y, 0.08); items[i].tr.position.set(o.x, o.y + 0.55, 0.06); const want = view.focus === h ? 1.3 + Math.sin(tt * 18) * 0.06 : 1; items[i].ring.scale.setScalar(items[i].ring.scale.x + (want - items[i].ring.scale.x) * 0.3); }
       });
     };
     v.cx = (p.ax + p.bx) / 2; v.reach = Math.abs(p.bx - p.ax) / 2 + 4;
@@ -2495,7 +2511,7 @@ function buildCourier(stage, P) {
 
   const c = {
     root, scarf, body, torso, head, hoodG, tip, armF, armB, legF, legB, umb, mats,
-    walk: 0, squash: 0, squashV: 0, lean: 0, hangAng: 0, hangAngV: 0, look: 0, scarfLen: 0.09, init: false, flow: 0, fade: 1
+    walk: 0, squash: 0, squashV: 0, offX: 0, offY: 0, lean: 0, hangAng: 0, hangAngV: 0, look: 0, scarfLen: 0.09, init: false, flow: 0, fade: 1
   };
   c.dispose = () => { root.traverse(o => { if (o.geometry) o.geometry.dispose(); }); sgeo.dispose(); mats.forEach(m => m.dispose()); };
 
@@ -2540,7 +2556,7 @@ function buildCourier(stage, P) {
       // the body trails the ring like a pendulum
       const target = clamp(-p.hvx * 0.09, -0.8, 0.8);
       c.hangAngV += ((target - c.hangAng) * 60 - c.hangAngV * 7) * dt; c.hangAng += c.hangAngV * dt;
-      armFr = Math.PI - c.hangAng * 0.2; armBr = Math.PI - 0.1 - c.hangAng * 0.2;
+      armFr = Math.PI; armBr = Math.PI - 0.08;
       legFr = 0.25 + c.hangAng * 0.4 + Math.sin(t * 4) * 0.05; legBr = -0.1 + c.hangAng * 0.3;
       body.position.y = 0.44;
     } else if (p.mode === 'fall') {
@@ -2557,8 +2573,14 @@ function buildCourier(stage, P) {
     c.torso.rotation.z += (torsoR - c.torso.rotation.z) * k;
     c.head.rotation.z += (headR - c.head.rotation.z) * k;
     // whole body tilt while hanging (pivot at the hands)
-    if (p.mode === 'hang') { root.rotation.z = c.hangAng; root.position.x = p.x + Math.sin(c.hangAng) * 1.0; root.position.y = p.y + 1.0 - Math.cos(c.hangAng) * 1.0; }
+    const HV = 1.17;
+    if (p.mode === 'hang') { root.rotation.z = c.hangAng; root.position.x = p.x + Math.sin(c.hangAng) * HV; root.position.y = p.y + PHYS.HANG - Math.cos(c.hangAng) * HV; }
     else root.rotation.z = 0;
+    // ease out the small jumps the simulation makes (catching a ring, landing):
+    // the body slides into place instead of teleporting
+    const ek = Math.exp(-dt * 16);
+    c.offX *= ek; c.offY *= ek;
+    root.position.x += c.offX; root.position.y += c.offY;
     // hood tip lags behind speed
     const hv = p.mode === 'ground' ? p.gvx + (p.atLip ? 0 : PHYS.WALK) : p.mode === 'hang' ? p.hvx : p.vx;
     c.tip.rotation.z += (clamp(-0.15 + hv * 0.05 + (p.mode === 'air' ? -p.vy * 0.03 : 0), -0.6, 0.7) - c.tip.rotation.z) * k;
@@ -2567,18 +2589,23 @@ function buildCourier(stage, P) {
     root.updateMatrixWorld(true);
     const nk = new THREE.Vector3(-0.04, 0.45, 0); c.torso.localToWorld(nk);
     const flow = extra.flow || 0;
-    const seg = 0.075 + 0.06 * flow;
+    const seg = 0.062 + 0.03 * flow;
     const pts = scarfPts;
-    if (!c.init) { pts.forEach((q, i) => { q.x = q.px = nk.x - i * seg; q.y = q.py = nk.y; }); c.init = true; }
+    if (!c.init) { pts.forEach((q, i) => { q.x = q.px = nk.x - i * seg * 0.7; q.y = q.py = nk.y - i * seg * 0.7; }); c.init = true; }
+    // the anchor jumped (respawn, teleport): don't stretch the ribbon across the gap
+    if (Math.hypot(pts[0].x - nk.x, pts[0].y - nk.y) > 1.5) { pts.forEach(q => { q.x = q.px = nk.x; q.y = q.py = nk.y; }); }
+    pts[0].px = pts[0].x; pts[0].py = pts[0].y;
     pts[0].x = nk.x; pts[0].y = nk.y;
-    const wind = Math.sin(t * 3.1) * 0.6 + Math.sin(t * 7.3) * 0.3;
+    const wind = Math.sin(t * 3.1) * 0.6 + Math.sin(t * 7.3) * 0.35;
+    const h2 = dt * dt;
     for (let i = 1; i < N; i++) {
       const q = pts[i];
-      const vx = (q.x - q.px) * 0.94, vy = (q.y - q.py) * 0.94;
+      const vx = (q.x - q.px) * 0.9, vy = (q.y - q.py) * 0.9;
       q.px = q.x; q.py = q.y;
-      q.x += vx; q.y += vy - 1.4 * dt * dt * (1 - Math.min(0.9, sp * 0.08)) + wind * dt * dt * 2 * (i / N);
+      q.x += vx + (-1.2 + wind * (i / N)) * h2;
+      q.y += vy - 9 * h2 + Math.sin(t * 9 + i * 0.8) * 0.8 * h2 * (sp * 0.3);
     }
-    for (let it = 0; it < 3; it++) for (let i = 1; i < N; i++) {
+    for (let it = 0; it < 4; it++) for (let i = 1; i < N; i++) {
       const a = pts[i - 1], b = pts[i];
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6;
       const f = (d - seg) / d;
@@ -2594,7 +2621,8 @@ function buildCourier(stage, P) {
     }
     sgeo.attributes.position.needsUpdate = true;
   };
-  c.resetScarf = () => { c.init = false; };
+  c.resetScarf = () => { c.init = false; c.offX = c.offY = 0; };
+  c.nudge = (dx, dy) => { c.offX += dx; c.offY += dy; };
   return c;
 }
 
@@ -3134,7 +3162,7 @@ const BIT = {
     // ---- state -----------------------------------------------------------------
     const S = {
       mode: 'loading', index: 0, daily: false, W: null, view: null, spec: null, p: null, t: 0, runT: 0,
-      held: false, pressed: false, pointers: new Set(), flow: 0, passage: 0, bestPassage: 0, waited: 0, falls: 0,
+      held: false, pressed: false, pointers: new Set(), touches: new Set(), keyHeld: false, flow: 0, passage: 0, bestPassage: 0, waited: 0, falls: 0,
       letters: [], fallT: 0, deliverT: 0, region: 0, pending: null, attempt: 0, cam: { x: 0, y: 0, vx: 0, vy: 0, init: false },
       hint: null, hintsSeen: Object.assign({}, storeGet('hints') || {}), everJumped: false, everGrabbed: false, lastFrame: 0, prevMode: 'play'
     };
@@ -3309,7 +3337,7 @@ const BIT = {
       S.flow = 0; S.passage = 0; S.bestPassage = 0; S.waited = 0; S.falls = 0;
       S.letters = S.W.letters.map(() => false);
       S.view.letters.forEach(l => { l.taken = false; l.fade = 0; l.m.visible = true; l.m.material.opacity = 1; l.m.scale.setScalar(1); });
-      S.held = false; S.pressed = false; S.pointers.clear();
+      S.held = false; S.pressed = false; S.pointers.clear(); S.touches.clear(); S.keyHeld = false;
       S.cam.init = false; courier.resetScarf(); particles.clear();
       ui.showHUD(S.spec, S.W.letters.length);
       S.mode = 'play';
@@ -3325,7 +3353,7 @@ const BIT = {
     }
     function pause(on) {
       if (on && S.mode === 'play') { S.prevMode = 'play'; S.mode = 'paused'; ui.showPause(true); ui.hint(null); audio.suspend(); }
-      else if (!on && S.mode === 'paused') { S.mode = S.prevMode; ui.showPause(false); audio.resume(); S.held = false; S.pointers.clear(); }
+      else if (!on && S.mode === 'paused') { S.mode = S.prevMode; ui.showPause(false); audio.resume(); S.held = false; S.pointers.clear(); S.touches.clear(); S.keyHeld = false; }
     }
 
     function deliver() {
@@ -3392,23 +3420,46 @@ const BIT = {
       if (S.mode === 'menu') { tryStart(); return; }
       if (S.mode === 'play') { S.pressed = true; try { ctx.platform.interact({ kind: 'press' }); } catch (e) { /* analytics */ } }
     }
-    ctx.listen(canvas, 'pointerdown', e => {
+    // Touch is tracked with touch events: a held finger must stay held for as
+    // long as it is on the glass. Pointer events only drive the mouse and pens.
+    // Long-press callouts, text selection and scrolling are switched off, since
+    // on phones they are what turns a long hold into a cancelled one.
+    canvas.style.cssText += ';touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent';
+    const syncHeld = () => { S.held = S.touches.size > 0 || S.pointers.size > 0 || !!S.keyHeld; };
+    ctx.listen(canvas, 'touchstart', e => {
       e.preventDefault();
+      const fresh = S.touches.size === 0 && S.pointers.size === 0;
+      for (const tch of e.changedTouches) S.touches.add(tch.identifier);
+      syncHeld();
+      if (fresh) press();
+    }, { passive: false });
+    ctx.listen(canvas, 'touchmove', e => { e.preventDefault(); }, { passive: false });
+    const touchUp = e => {
+      for (const tch of e.changedTouches) S.touches.delete(tch.identifier);
+      // a lost touchend would leave the courier holding forever: trust the live list
+      if (e.touches && e.touches.length === 0) S.touches.clear();
+      syncHeld();
+    };
+    ctx.listen(canvas, 'touchend', touchUp);
+    ctx.listen(canvas, 'touchcancel', touchUp);
+    ctx.listen(canvas, 'contextmenu', e => e.preventDefault());
+    ctx.listen(canvas, 'pointerdown', e => {
+      if (e.pointerType === 'touch') return;
+      e.preventDefault();
+      const fresh = S.pointers.size === 0 && S.touches.size === 0;
       S.pointers.add(e.pointerId);
-      try { canvas.setPointerCapture(e.pointerId); } catch (er) { /* not all pointers capture */ }
-      S.held = true;
-      press();
+      syncHeld();
+      if (fresh) press();
     });
-    const up = e => { S.pointers.delete(e.pointerId); S.held = S.pointers.size > 0; };
-    ctx.listen(canvas, 'pointerup', up);
-    ctx.listen(canvas, 'pointercancel', up);
-    ctx.listen(canvas, 'lostpointercapture', up);
+    const up = e => { if (e.pointerType === 'touch') return; S.pointers.delete(e.pointerId); syncHeld(); };
+    ctx.listen(window, 'pointerup', up);
+    ctx.listen(window, 'pointercancel', up);
     ctx.listen(window, 'keydown', e => {
       if (e.repeat) return;
-      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { e.preventDefault(); S.keyHeld = true; S.held = true; press(); }
+      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { e.preventDefault(); S.keyHeld = true; syncHeld(); press(); }
       if (e.code === 'Escape' || e.code === 'KeyP') pause(S.mode === 'play');
     });
-    ctx.listen(window, 'keyup', e => { if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { S.keyHeld = false; S.held = S.pointers.size > 0; } });
+    ctx.listen(window, 'keyup', e => { if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { S.keyHeld = false; syncHeld(); } });
 
     // ---- simulation step ----------------------------------------------------------
     const PROBE = { x: 0, y: 0, a: 0 };
@@ -3483,6 +3534,7 @@ const BIT = {
           break;
         }
         case 'grab':
+          if (ev.fromX != null) courier.nudge(ev.fromX - p.x, ev.fromY - p.y);
           audio.play('grab', { pan: sfxPan(p.x) }); haptic('light');
           if (live) { S.passage++; S.bestPassage = Math.max(S.bestPassage, S.passage); S.flow = Math.min(1, S.flow + 0.2); S.everGrabbed = true; markHint('hold'); }
           particles.emit(p.x, p.y + 1.0, { count: 6, color: P.coral, speed: 1, life: 0.35, size: 0.08, grow: 0.25, alpha: 0.8 });
@@ -3624,6 +3676,7 @@ const BIT = {
       S.lastFrame = now;
       if (!S.W || !S.view) return;
       cameraUpdate(dt);
+      S.view.focus = S.p.mode === 'air' && S.p.reach ? S.p.reach : null;
       S.view.update(S.t, S.cam.x, S.cam.y, stage.viewH);
       // the courier watches what is coming
       let lookY = 0;

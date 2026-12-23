@@ -85,7 +85,7 @@ function buildCourier(stage, P) {
 
   const c = {
     root, scarf, body, torso, head, hoodG, tip, armF, armB, legF, legB, umb, mats,
-    walk: 0, squash: 0, squashV: 0, lean: 0, hangAng: 0, hangAngV: 0, look: 0, scarfLen: 0.09, init: false, flow: 0, fade: 1
+    walk: 0, squash: 0, squashV: 0, offX: 0, offY: 0, lean: 0, hangAng: 0, hangAngV: 0, look: 0, scarfLen: 0.09, init: false, flow: 0, fade: 1
   };
   c.dispose = () => { root.traverse(o => { if (o.geometry) o.geometry.dispose(); }); sgeo.dispose(); mats.forEach(m => m.dispose()); };
 
@@ -130,7 +130,7 @@ function buildCourier(stage, P) {
       // the body trails the ring like a pendulum
       const target = clamp(-p.hvx * 0.09, -0.8, 0.8);
       c.hangAngV += ((target - c.hangAng) * 60 - c.hangAngV * 7) * dt; c.hangAng += c.hangAngV * dt;
-      armFr = Math.PI - c.hangAng * 0.2; armBr = Math.PI - 0.1 - c.hangAng * 0.2;
+      armFr = Math.PI; armBr = Math.PI - 0.08;
       legFr = 0.25 + c.hangAng * 0.4 + Math.sin(t * 4) * 0.05; legBr = -0.1 + c.hangAng * 0.3;
       body.position.y = 0.44;
     } else if (p.mode === 'fall') {
@@ -147,8 +147,14 @@ function buildCourier(stage, P) {
     c.torso.rotation.z += (torsoR - c.torso.rotation.z) * k;
     c.head.rotation.z += (headR - c.head.rotation.z) * k;
     // whole body tilt while hanging (pivot at the hands)
-    if (p.mode === 'hang') { root.rotation.z = c.hangAng; root.position.x = p.x + Math.sin(c.hangAng) * 1.0; root.position.y = p.y + 1.0 - Math.cos(c.hangAng) * 1.0; }
+    const HV = 1.17;
+    if (p.mode === 'hang') { root.rotation.z = c.hangAng; root.position.x = p.x + Math.sin(c.hangAng) * HV; root.position.y = p.y + PHYS.HANG - Math.cos(c.hangAng) * HV; }
     else root.rotation.z = 0;
+    // ease out the small jumps the simulation makes (catching a ring, landing):
+    // the body slides into place instead of teleporting
+    const ek = Math.exp(-dt * 16);
+    c.offX *= ek; c.offY *= ek;
+    root.position.x += c.offX; root.position.y += c.offY;
     // hood tip lags behind speed
     const hv = p.mode === 'ground' ? p.gvx + (p.atLip ? 0 : PHYS.WALK) : p.mode === 'hang' ? p.hvx : p.vx;
     c.tip.rotation.z += (clamp(-0.15 + hv * 0.05 + (p.mode === 'air' ? -p.vy * 0.03 : 0), -0.6, 0.7) - c.tip.rotation.z) * k;
@@ -157,18 +163,23 @@ function buildCourier(stage, P) {
     root.updateMatrixWorld(true);
     const nk = new THREE.Vector3(-0.04, 0.45, 0); c.torso.localToWorld(nk);
     const flow = extra.flow || 0;
-    const seg = 0.075 + 0.06 * flow;
+    const seg = 0.062 + 0.03 * flow;
     const pts = scarfPts;
-    if (!c.init) { pts.forEach((q, i) => { q.x = q.px = nk.x - i * seg; q.y = q.py = nk.y; }); c.init = true; }
+    if (!c.init) { pts.forEach((q, i) => { q.x = q.px = nk.x - i * seg * 0.7; q.y = q.py = nk.y - i * seg * 0.7; }); c.init = true; }
+    // the anchor jumped (respawn, teleport): don't stretch the ribbon across the gap
+    if (Math.hypot(pts[0].x - nk.x, pts[0].y - nk.y) > 1.5) { pts.forEach(q => { q.x = q.px = nk.x; q.y = q.py = nk.y; }); }
+    pts[0].px = pts[0].x; pts[0].py = pts[0].y;
     pts[0].x = nk.x; pts[0].y = nk.y;
-    const wind = Math.sin(t * 3.1) * 0.6 + Math.sin(t * 7.3) * 0.3;
+    const wind = Math.sin(t * 3.1) * 0.6 + Math.sin(t * 7.3) * 0.35;
+    const h2 = dt * dt;
     for (let i = 1; i < N; i++) {
       const q = pts[i];
-      const vx = (q.x - q.px) * 0.94, vy = (q.y - q.py) * 0.94;
+      const vx = (q.x - q.px) * 0.9, vy = (q.y - q.py) * 0.9;
       q.px = q.x; q.py = q.y;
-      q.x += vx; q.y += vy - 1.4 * dt * dt * (1 - Math.min(0.9, sp * 0.08)) + wind * dt * dt * 2 * (i / N);
+      q.x += vx + (-1.2 + wind * (i / N)) * h2;
+      q.y += vy - 9 * h2 + Math.sin(t * 9 + i * 0.8) * 0.8 * h2 * (sp * 0.3);
     }
-    for (let it = 0; it < 3; it++) for (let i = 1; i < N; i++) {
+    for (let it = 0; it < 4; it++) for (let i = 1; i < N; i++) {
       const a = pts[i - 1], b = pts[i];
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6;
       const f = (d - seg) / d;
@@ -184,7 +195,8 @@ function buildCourier(stage, P) {
     }
     sgeo.attributes.position.needsUpdate = true;
   };
-  c.resetScarf = () => { c.init = false; };
+  c.resetScarf = () => { c.init = false; c.offX = c.offY = 0; };
+  c.nudge = (dx, dy) => { c.offX += dx; c.offY += dy; };
   return c;
 }
 

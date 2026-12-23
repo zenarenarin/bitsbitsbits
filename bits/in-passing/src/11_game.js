@@ -25,7 +25,7 @@ const BIT = {
     // ---- state -----------------------------------------------------------------
     const S = {
       mode: 'loading', index: 0, daily: false, W: null, view: null, spec: null, p: null, t: 0, runT: 0,
-      held: false, pressed: false, pointers: new Set(), flow: 0, passage: 0, bestPassage: 0, waited: 0, falls: 0,
+      held: false, pressed: false, pointers: new Set(), touches: new Set(), keyHeld: false, flow: 0, passage: 0, bestPassage: 0, waited: 0, falls: 0,
       letters: [], fallT: 0, deliverT: 0, region: 0, pending: null, attempt: 0, cam: { x: 0, y: 0, vx: 0, vy: 0, init: false },
       hint: null, hintsSeen: Object.assign({}, storeGet('hints') || {}), everJumped: false, everGrabbed: false, lastFrame: 0, prevMode: 'play'
     };
@@ -200,7 +200,7 @@ const BIT = {
       S.flow = 0; S.passage = 0; S.bestPassage = 0; S.waited = 0; S.falls = 0;
       S.letters = S.W.letters.map(() => false);
       S.view.letters.forEach(l => { l.taken = false; l.fade = 0; l.m.visible = true; l.m.material.opacity = 1; l.m.scale.setScalar(1); });
-      S.held = false; S.pressed = false; S.pointers.clear();
+      S.held = false; S.pressed = false; S.pointers.clear(); S.touches.clear(); S.keyHeld = false;
       S.cam.init = false; courier.resetScarf(); particles.clear();
       ui.showHUD(S.spec, S.W.letters.length);
       S.mode = 'play';
@@ -216,7 +216,7 @@ const BIT = {
     }
     function pause(on) {
       if (on && S.mode === 'play') { S.prevMode = 'play'; S.mode = 'paused'; ui.showPause(true); ui.hint(null); audio.suspend(); }
-      else if (!on && S.mode === 'paused') { S.mode = S.prevMode; ui.showPause(false); audio.resume(); S.held = false; S.pointers.clear(); }
+      else if (!on && S.mode === 'paused') { S.mode = S.prevMode; ui.showPause(false); audio.resume(); S.held = false; S.pointers.clear(); S.touches.clear(); S.keyHeld = false; }
     }
 
     function deliver() {
@@ -283,23 +283,46 @@ const BIT = {
       if (S.mode === 'menu') { tryStart(); return; }
       if (S.mode === 'play') { S.pressed = true; try { ctx.platform.interact({ kind: 'press' }); } catch (e) { /* analytics */ } }
     }
-    ctx.listen(canvas, 'pointerdown', e => {
+    // Touch is tracked with touch events: a held finger must stay held for as
+    // long as it is on the glass. Pointer events only drive the mouse and pens.
+    // Long-press callouts, text selection and scrolling are switched off, since
+    // on phones they are what turns a long hold into a cancelled one.
+    canvas.style.cssText += ';touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent';
+    const syncHeld = () => { S.held = S.touches.size > 0 || S.pointers.size > 0 || !!S.keyHeld; };
+    ctx.listen(canvas, 'touchstart', e => {
       e.preventDefault();
+      const fresh = S.touches.size === 0 && S.pointers.size === 0;
+      for (const tch of e.changedTouches) S.touches.add(tch.identifier);
+      syncHeld();
+      if (fresh) press();
+    }, { passive: false });
+    ctx.listen(canvas, 'touchmove', e => { e.preventDefault(); }, { passive: false });
+    const touchUp = e => {
+      for (const tch of e.changedTouches) S.touches.delete(tch.identifier);
+      // a lost touchend would leave the courier holding forever: trust the live list
+      if (e.touches && e.touches.length === 0) S.touches.clear();
+      syncHeld();
+    };
+    ctx.listen(canvas, 'touchend', touchUp);
+    ctx.listen(canvas, 'touchcancel', touchUp);
+    ctx.listen(canvas, 'contextmenu', e => e.preventDefault());
+    ctx.listen(canvas, 'pointerdown', e => {
+      if (e.pointerType === 'touch') return;
+      e.preventDefault();
+      const fresh = S.pointers.size === 0 && S.touches.size === 0;
       S.pointers.add(e.pointerId);
-      try { canvas.setPointerCapture(e.pointerId); } catch (er) { /* not all pointers capture */ }
-      S.held = true;
-      press();
+      syncHeld();
+      if (fresh) press();
     });
-    const up = e => { S.pointers.delete(e.pointerId); S.held = S.pointers.size > 0; };
-    ctx.listen(canvas, 'pointerup', up);
-    ctx.listen(canvas, 'pointercancel', up);
-    ctx.listen(canvas, 'lostpointercapture', up);
+    const up = e => { if (e.pointerType === 'touch') return; S.pointers.delete(e.pointerId); syncHeld(); };
+    ctx.listen(window, 'pointerup', up);
+    ctx.listen(window, 'pointercancel', up);
     ctx.listen(window, 'keydown', e => {
       if (e.repeat) return;
-      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { e.preventDefault(); S.keyHeld = true; S.held = true; press(); }
+      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { e.preventDefault(); S.keyHeld = true; syncHeld(); press(); }
       if (e.code === 'Escape' || e.code === 'KeyP') pause(S.mode === 'play');
     });
-    ctx.listen(window, 'keyup', e => { if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { S.keyHeld = false; S.held = S.pointers.size > 0; } });
+    ctx.listen(window, 'keyup', e => { if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { S.keyHeld = false; syncHeld(); } });
 
     // ---- simulation step ----------------------------------------------------------
     const PROBE = { x: 0, y: 0, a: 0 };
@@ -374,6 +397,7 @@ const BIT = {
           break;
         }
         case 'grab':
+          if (ev.fromX != null) courier.nudge(ev.fromX - p.x, ev.fromY - p.y);
           audio.play('grab', { pan: sfxPan(p.x) }); haptic('light');
           if (live) { S.passage++; S.bestPassage = Math.max(S.bestPassage, S.passage); S.flow = Math.min(1, S.flow + 0.2); S.everGrabbed = true; markHint('hold'); }
           particles.emit(p.x, p.y + 1.0, { count: 6, color: P.coral, speed: 1, life: 0.35, size: 0.08, grow: 0.25, alpha: 0.8 });
@@ -515,6 +539,7 @@ const BIT = {
       S.lastFrame = now;
       if (!S.W || !S.view) return;
       cameraUpdate(dt);
+      S.view.focus = S.p.mode === 'air' && S.p.reach ? S.p.reach : null;
       S.view.update(S.t, S.cam.x, S.cam.y, stage.viewH);
       // the courier watches what is coming
       let lookY = 0;

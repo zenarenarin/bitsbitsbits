@@ -476,6 +476,9 @@ function buildSystemView(stage, kit, sys, rng, view) {
       h.pos(tt, o);
       setStrip(rope, p.px, p.py, o.x, o.y + 0.25);
       ring.position.set(o.x, o.y, 0.08);
+      // a ring within reach of held-up hands swells a little: it is yours to catch
+      const want = view.focus === h ? 1.3 + Math.sin(tt * 18) * 0.06 : 1;
+      ring.scale.setScalar(ring.scale.x + (want - ring.scale.x) * 0.3);
     };
     v.ring = ring;
     v.cx = p.px; v.reach = p.L + 4;
@@ -497,7 +500,7 @@ function buildSystemView(stage, kit, sys, rng, view) {
       sys.handles.forEach((h, i) => {
         const vis = h.pos(tt, o);
         items[i].tr.visible = items[i].ring.visible = vis;
-        if (vis) { items[i].ring.position.set(o.x, o.y, 0.08); items[i].tr.position.set(o.x, o.y + 0.55, 0.06); }
+        if (vis) { items[i].ring.position.set(o.x, o.y, 0.08); items[i].tr.position.set(o.x, o.y + 0.55, 0.06); const want = view.focus === h ? 1.3 + Math.sin(tt * 18) * 0.06 : 1; items[i].ring.scale.setScalar(items[i].ring.scale.x + (want - items[i].ring.scale.x) * 0.3); }
       });
     };
     v.cx = (p.ax + p.bx) / 2; v.reach = Math.abs(p.bx - p.ax) / 2 + 4;
