@@ -16,7 +16,7 @@ function makeRenderer(ctx) {
   // Portrait: maze above, thumbs below. Landscape: maze in the middle, thumbs either side.
   R.layout = controls => {
     const W = ctx.width, H = ctx.height, a = ctx.contentSafeArea ?? ctx.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
-    const top = a.top + 56, wide = W > H, pad = 10;
+    const top = a.top + 54, wide = W > H, pad = 10;
     const availW = wide ? W - a.left - a.right - 300 : W - a.left - a.right - pad * 2;
     const availH = H - a.bottom - top - (wide ? pad : 158);
     const s = Math.max(20, Math.min(availW / CFG.cols, availH / CFG.rows));
@@ -24,9 +24,10 @@ function makeRenderer(ctx) {
     R.view = { s, x: (W - mw) / 2, y: wide ? top + (availH - mh) / 2 : top + Math.max(0, (availH - mh) * 0.35) };
     const low = R.view.y + mh, cy = wide ? H - a.bottom - 90 : (low + H - a.bottom) / 2 + 4;
     const inset = wide ? Math.max(80, (W - mw) / 4) : Math.max(88, W * 0.23);
-    controls.radius = Math.max(44, Math.min(58, (H - a.bottom - low) * 0.34 || 54));
-    controls.base = { x: a.left + inset, y: cy }; controls.fire = { x: W - a.right - inset, y: cy, r: controls.radius * 0.84 };
-    return { left: Math.max(a.left + 12, wide ? a.left + 12 : R.view.x), right: Math.max(a.right + 12, wide ? a.right + 12 : W - R.view.x - mw), top: a.top };
+    controls.radius = wide ? 62 : Math.max(50, Math.min(70, (H - a.bottom - low) * 0.42));
+    controls.base = { x: a.left + inset, y: cy }; controls.fire = { x: W - a.right - inset, y: cy, r: controls.radius * 0.8 };
+    const side = wide || mw < 300 ? 0 : R.view.x;   // line the header up with the maze unless that is too narrow
+    return { left: Math.max(a.left + 12, side), right: Math.max(a.right + 12, side), top: a.top };
   };
 
   R.table = maze => {
@@ -57,17 +58,12 @@ function makeRenderer(ctx) {
     g.restore();
   };
 
-  R.burst = (x, y, seat, now) => { for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283 + (i % 3) * 0.2, v = 0.5 + (i * 7 % 5) * 0.16; R.puffs.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, at: now, c: seat < 0 ? INK.cream : i % 3 ? INK.side[seat].body : INK.side[seat].trim }); } };
+  R.burst = (x, y, seat, now) => { for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283 + (i % 3) * 0.2, v = 0.5 + (i * 7 % 5) * 0.16; R.puffs.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, at: now, c: i % 3 ? INK.side[seat].body : INK.side[seat].trim }); } };
 
   R.frame = (w, now, controls, { count, pulse, active }) => {
     const { x, y, s } = R.view;
     g.clearRect(0, 0, ctx.width, ctx.height);
     g.save(); g.translate(x, y); g.scale(s, s);
-    for (const p of w.pins) if (p.up) {
-      g.fillStyle = INK.shade; g.beginPath(); g.arc(p.x + 0.02, p.y + 0.035, CFG.pinR, 0, 7); g.fill();
-      g.fillStyle = INK.cream; g.beginPath(); g.arc(p.x, p.y, CFG.pinR, 0, 7); g.fill();
-      g.strokeStyle = '#c8452f'; g.lineWidth = 0.03; g.beginPath(); g.arc(p.x, p.y, CFG.pinR * 0.58, 0, 7); g.stroke();
-    }
     w.tanks.forEach((t, i) => { if (t.alive) tank(t, i, i === w.me, pulse); });
     for (const q of w.shells) {
       const left = q.t0 + CFG.shell.lifeMs - now, r = CFG.shell.r * Math.max(0.35, Math.min(1, left / 500));
@@ -84,15 +80,15 @@ function makeRenderer(ctx) {
       g.fillText(count, x + s * CFG.cols / 2, y + s * CFG.rows / 2 + s * 0.05);
     }
 
-    const k = controls.stick, bx = k ? k.ox : controls.base.x, by = k ? k.oy : controls.base.y, r = controls.radius;
+    const k = controls.stick, bx = controls.base.x, by = controls.base.y, r = controls.radius, thumb = controls.thumb();
     g.globalAlpha = active ? 1 : 0.4;
-    g.fillStyle = 'rgba(243,231,207,.07)'; g.strokeStyle = 'rgba(243,231,207,.4)'; g.lineWidth = 1.5;
+    g.fillStyle = 'rgba(243,231,207,.07)'; g.strokeStyle = k ? INK.cream : 'rgba(243,231,207,.45)'; g.lineWidth = k ? 2.5 : 1.5;
     g.beginPath(); g.arc(bx, by, r, 0, 7); g.fill(); g.stroke();
     if (!k) { g.fillStyle = 'rgba(243,231,207,.5)'; for (let i = 0; i < 4; i++) { g.save(); g.translate(bx, by); g.rotate(i * Math.PI / 2); g.beginPath(); g.moveTo(r - 7, 0); g.lineTo(r - 15, -5.5); g.lineTo(r - 15, 5.5); g.fill(); g.restore(); } }
-    g.fillStyle = INK.cream; g.beginPath(); g.arc(k ? k.x : bx, k ? k.y : by, r * 0.4, 0, 7); g.fill();
+    g.fillStyle = INK.cream; g.beginPath(); g.arc(bx + thumb.x, by + thumb.y, r * 0.42, 0, 7); g.fill();
     const f = controls.fire, down = controls.fireId !== null;
     g.fillStyle = down ? '#a5361f' : '#c8452f'; g.beginPath(); g.arc(f.x, f.y, f.r * (down ? 0.94 : 1), 0, 7); g.fill();
-    g.fillStyle = INK.cream; g.beginPath(); g.arc(f.x, f.y, f.r * 0.24, 0, 7); g.fill();
+    g.fillStyle = '#fff'; g.font = `700 ${f.r * 0.36}px 'Nunito Sans', system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('FIRE', f.x, f.y + 1);
     g.globalAlpha = 1;
   };
   return R;

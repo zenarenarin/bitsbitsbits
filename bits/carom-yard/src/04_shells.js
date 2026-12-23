@@ -28,10 +28,11 @@ function advanceShell(s, dt, rects) {
 const shellTicksAt = (s, now) => Math.floor((Math.min(now, s.t0 + CFG.shell.lifeMs) - s.t0) * CFG.shell.hz / 1000);
 const shellSpent = (s, now) => now >= s.t0 + CFG.shell.lifeMs;
 
-// Your own shell can hit you only once it has left your hull and bounced.
+// Your own shell can hit you once it has left your hull, bounced, and flown for a moment, so firing
+// beside a wall is not instant self-destruction. The opponent has no such grace.
 function shellHitsTank(s, tank, isOwner) {
   const touching = circleTouchesBox(s.x, s.y, CFG.shell.r, tank);
   if (!isOwner) return touching;
   if (!touching) s.left = true;
-  return touching && s.left && s.bounces > 0;
+  return touching && s.left && s.bounces > 0 && s.tick * 1000 >= CFG.shell.ownGraceMs * CFG.shell.hz;
 }

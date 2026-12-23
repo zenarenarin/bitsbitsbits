@@ -6,9 +6,8 @@
 // Every gameplay number lives here. Lengths are in maze cells, times in seconds unless named Ms.
 const CFG = {
   cols: 6, rows: 8, wall: 0.11,
-  tank: { hl: 0.23, hw: 0.165, forward: 1.75, reverse: 1.3, turn: 3.2, ramp: 14, muzzle: 0.3 },
-  shell: { r: 0.058, speed: 2.9, lifeMs: 7000, cooldownMs: 400, hz: 120 },
-  pins: 5, pinR: 0.11,
+  tank: { hl: 0.23, hw: 0.165, forward: 1.75, reverse: 1.3, turn: 3.2, ramp: 14, muzzle: 0.34 },
+  shell: { r: 0.058, speed: 2.9, lifeMs: 7000, cooldownMs: 400, ownGraceMs: 450, hz: 120 },
   countdownMs: 3000,
   net: { maxLateMs: 300, goneMs: 3000, awayMs: 10000, resultMs: 45000, leftResultMs: 4000 }
 };
@@ -236,33 +235,21 @@ function advanceShell(s, dt, rects) {
 const shellTicksAt = (s, now) => Math.floor((Math.min(now, s.t0 + CFG.shell.lifeMs) - s.t0) * CFG.shell.hz / 1000);
 const shellSpent = (s, now) => now >= s.t0 + CFG.shell.lifeMs;
 
-// Your own shell can hit you only once it has left your hull and bounced.
+// Your own shell can hit you once it has left your hull, bounced, and flown for a moment, so firing
+// beside a wall is not instant self-destruction. The opponent has no such grace.
 function shellHitsTank(s, tank, isOwner) {
   const touching = circleTouchesBox(s.x, s.y, CFG.shell.r, tank);
   if (!isOwner) return touching;
   if (!touching) s.left = true;
-  return touching && s.left && s.bounces > 0;
+  return touching && s.left && s.bounces > 0 && s.tick * 1000 >= CFG.shell.ownGraceMs * CFG.shell.hz;
 }
 
 // ---- 05_world.js ----
-// One round: a maze, its tanks, its shells and (alone) its pins. No drawing, no network.
-// world.seats[i] is the player id of tank i. In solo there is one seat.
-function makeWorld({ seed, seats, me, pins }) {
+// One round: a maze, its tanks and its shells. No drawing, no network.
+// world.seats[i] is the player id of tank i. Warming up alone there is one seat.
+function makeWorld({ seed, seats, me }) {
   const maze = makeMaze(seed), boxes = maze.rects.map(boxOf);
-  const w = { seed, maze, boxes, seats, me, tanks: seats.map((_, i) => makeTank(maze.spawns[i])), shells: [], pins: [], lastShot: seats.map(() => -Infinity), marks: [] };
-  if (pins) {
-    // Pins stand far from the start and from each other, one per cell.
-    const rnd = seededRandom(seed ^ 0x51ed), taken = [maze.spawnCells[0]];
-    while (w.pins.length < CFG.pins) {
-      let best = -1, score = -1;
-      for (let k = 0; k < 6; k++) {
-        const i = Math.floor(rnd() * maze.cols * maze.rows), d = maze.distances(i);
-        const near = Math.min(...taken.map(j => d[j])); if (near > score) { score = near; best = i; }
-      }
-      if (score < 1) continue;
-      taken.push(best); w.pins.push({ ...maze.center(best), up: true });
-    }
-  }
+  const w = { seed, maze, boxes, seats, me, tanks: seats.map((_, i) => makeTank(maze.spawns[i])), shells: [], lastShot: seats.map(() => -Infinity) };
   return w;
 }
 
@@ -282,7 +269,6 @@ function stepShells(w, now, judge, onBounce) {
     const target = shellTicksAt(s, now), before = s.bounces;
     while (s.tick < target && !s.dead) {
       advanceShell(s, 1 / CFG.shell.hz, w.maze.rects); s.tick++;
-      for (const p of w.pins) if (p.up && Math.hypot(p.x - s.x, p.y - s.y) < CFG.pinR + CFG.shell.r) { p.up = false; s.dead = true; hits.push({ pin: p, shell: s }); break; }
       if (judge) w.tanks.forEach((t, i) => {
         if (t.alive && !s.dead && shellHitsTank(s, t, s.owner === i)) { s.dead = true; hits.push({ seat: i, shell: s }); }
       });
@@ -352,8 +338,9 @@ function makeNet(ctx) {
 }
 
 // ---- 07_controls.js ----
-// Left half: a stick that appears under the thumb. Right half: fire. Each finger is tracked on its own.
-// The stick keeps tank steering: up/down drives, left/right rotates. Keyboard: arrows or WASD, space.
+// Left thumb: one fixed analog joystick. Right thumb: fire. Each finger is tracked on its own.
+// Up drives forward, down reverses, left/right steers, diagonals do both at once; the further the
+// thumb, the faster. The tank still moves only along its heading. Desktop: arrows or WASD, space.
 function makeControls(ctx, canvas, onFirstTouch) {
   const c = { stick: null, fireId: null, tapped: false, keys: new Set(), base: { x: 0, y: 0 }, radius: 54, fire: { x: 0, y: 0, r: 44 } };
   const at = e => { const b = canvas.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
@@ -364,16 +351,14 @@ function makeControls(ctx, canvas, onFirstTouch) {
     const p = at(e);
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
     if (p.x < ctx.width / 2) {
-      if (!c.stick) c.stick = { id: e.pointerId, ox: p.x, oy: p.y, x: p.x, y: p.y };
+      // Generous catch area around the fixed base; a grab always counts from the base centre.
+      if (!c.stick && Math.hypot(p.x - c.base.x, p.y - c.base.y) < c.radius * 2) c.stick = { id: e.pointerId, x: p.x, y: p.y };
     } else if (c.fireId === null) { c.fireId = e.pointerId; c.tapped = true; }
   });
   ctx.listen(canvas, 'pointermove', e => {
     if (!c.stick || c.stick.id !== e.pointerId) return;
     stop(e);
-    const p = at(e), s = c.stick; s.x = p.x; s.y = p.y;
-    // Drag the base along once the thumb outruns it, so reversing direction is always immediate.
-    const d = Math.hypot(s.x - s.ox, s.y - s.oy);
-    if (d > c.radius) { s.ox += (s.x - s.ox) * (1 - c.radius / d); s.oy += (s.y - s.oy) * (1 - c.radius / d); }
+    const p = at(e); c.stick.x = p.x; c.stick.y = p.y;   // the finger may roam anywhere; the thumb clamps
   });
   const release = e => {
     if (c.stick && c.stick.id === e.pointerId) c.stick = null;
@@ -389,12 +374,26 @@ function makeControls(ctx, canvas, onFirstTouch) {
   ctx.listen(window, 'blur', c.reset);
   ctx.listen(document, 'visibilitychange', () => { if (document.hidden) c.reset(); });
 
-  const shape = v => { const m = Math.abs(v), dead = 0.2; return m < dead ? 0 : Math.sign(v) * Math.min(1, (m - dead) / (0.85 - dead)); };
+  // Thumb offset from the base centre, clamped to the rim. This is what is drawn.
+  c.thumb = () => {
+    if (!c.stick) return { x: 0, y: 0 };
+    const x = c.stick.x - c.base.x, y = c.stick.y - c.base.y, k = Math.min(1, c.radius / (Math.hypot(x, y) || 1));
+    return { x: x * k, y: y * k };
+  };
+  // Analog: a small dead centre, then speed grows with distance. A diagonal gives full drive and full
+  // steer together, and a few degrees around straight ahead stay straight.
+  c.analog = () => {
+    const t = c.thumb(), x = t.x / c.radius, y = -t.y / c.radius, d = Math.hypot(x, y), dead = 0.14;
+    if (d < dead) return { drive: 0, turn: 0 };
+    const power = Math.min(1, (d - dead) / (0.88 - dead)), top = Math.max(Math.abs(x), Math.abs(y));
+    const axis = v => { const m = Math.abs(v) / top; return m < 0.14 ? 0 : Math.sign(v) * power * (m - 0.14) / 0.86; };
+    return { drive: axis(y), turn: axis(x) };
+  };
   const key = (...codes) => (codes.some(k => c.keys.has(k)) ? 1 : 0);
   // One read per frame. A tap shorter than a frame still fires; holding keeps firing at the cooldown.
   c.read = () => {
     let drive = key('ArrowUp', 'KeyW') - key('ArrowDown', 'KeyS'), turn = key('ArrowRight', 'KeyD') - key('ArrowLeft', 'KeyA');
-    if (c.stick) { turn = shape((c.stick.x - c.stick.ox) / c.radius); drive = shape((c.stick.oy - c.stick.y) / c.radius); }
+    if (c.stick) ({ drive, turn } = c.analog());
     const fire = c.tapped || c.fireId !== null || c.keys.has('Space');
     c.tapped = false;
     return { drive, turn, fire };
@@ -421,7 +420,7 @@ function makeRenderer(ctx) {
   // Portrait: maze above, thumbs below. Landscape: maze in the middle, thumbs either side.
   R.layout = controls => {
     const W = ctx.width, H = ctx.height, a = ctx.contentSafeArea ?? ctx.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
-    const top = a.top + 56, wide = W > H, pad = 10;
+    const top = a.top + 54, wide = W > H, pad = 10;
     const availW = wide ? W - a.left - a.right - 300 : W - a.left - a.right - pad * 2;
     const availH = H - a.bottom - top - (wide ? pad : 158);
     const s = Math.max(20, Math.min(availW / CFG.cols, availH / CFG.rows));
@@ -429,9 +428,10 @@ function makeRenderer(ctx) {
     R.view = { s, x: (W - mw) / 2, y: wide ? top + (availH - mh) / 2 : top + Math.max(0, (availH - mh) * 0.35) };
     const low = R.view.y + mh, cy = wide ? H - a.bottom - 90 : (low + H - a.bottom) / 2 + 4;
     const inset = wide ? Math.max(80, (W - mw) / 4) : Math.max(88, W * 0.23);
-    controls.radius = Math.max(44, Math.min(58, (H - a.bottom - low) * 0.34 || 54));
-    controls.base = { x: a.left + inset, y: cy }; controls.fire = { x: W - a.right - inset, y: cy, r: controls.radius * 0.84 };
-    return { left: Math.max(a.left + 12, wide ? a.left + 12 : R.view.x), right: Math.max(a.right + 12, wide ? a.right + 12 : W - R.view.x - mw), top: a.top };
+    controls.radius = wide ? 62 : Math.max(50, Math.min(70, (H - a.bottom - low) * 0.42));
+    controls.base = { x: a.left + inset, y: cy }; controls.fire = { x: W - a.right - inset, y: cy, r: controls.radius * 0.8 };
+    const side = wide || mw < 300 ? 0 : R.view.x;   // line the header up with the maze unless that is too narrow
+    return { left: Math.max(a.left + 12, side), right: Math.max(a.right + 12, side), top: a.top };
   };
 
   R.table = maze => {
@@ -462,17 +462,12 @@ function makeRenderer(ctx) {
     g.restore();
   };
 
-  R.burst = (x, y, seat, now) => { for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283 + (i % 3) * 0.2, v = 0.5 + (i * 7 % 5) * 0.16; R.puffs.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, at: now, c: seat < 0 ? INK.cream : i % 3 ? INK.side[seat].body : INK.side[seat].trim }); } };
+  R.burst = (x, y, seat, now) => { for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283 + (i % 3) * 0.2, v = 0.5 + (i * 7 % 5) * 0.16; R.puffs.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, at: now, c: i % 3 ? INK.side[seat].body : INK.side[seat].trim }); } };
 
   R.frame = (w, now, controls, { count, pulse, active }) => {
     const { x, y, s } = R.view;
     g.clearRect(0, 0, ctx.width, ctx.height);
     g.save(); g.translate(x, y); g.scale(s, s);
-    for (const p of w.pins) if (p.up) {
-      g.fillStyle = INK.shade; g.beginPath(); g.arc(p.x + 0.02, p.y + 0.035, CFG.pinR, 0, 7); g.fill();
-      g.fillStyle = INK.cream; g.beginPath(); g.arc(p.x, p.y, CFG.pinR, 0, 7); g.fill();
-      g.strokeStyle = '#c8452f'; g.lineWidth = 0.03; g.beginPath(); g.arc(p.x, p.y, CFG.pinR * 0.58, 0, 7); g.stroke();
-    }
     w.tanks.forEach((t, i) => { if (t.alive) tank(t, i, i === w.me, pulse); });
     for (const q of w.shells) {
       const left = q.t0 + CFG.shell.lifeMs - now, r = CFG.shell.r * Math.max(0.35, Math.min(1, left / 500));
@@ -489,15 +484,15 @@ function makeRenderer(ctx) {
       g.fillText(count, x + s * CFG.cols / 2, y + s * CFG.rows / 2 + s * 0.05);
     }
 
-    const k = controls.stick, bx = k ? k.ox : controls.base.x, by = k ? k.oy : controls.base.y, r = controls.radius;
+    const k = controls.stick, bx = controls.base.x, by = controls.base.y, r = controls.radius, thumb = controls.thumb();
     g.globalAlpha = active ? 1 : 0.4;
-    g.fillStyle = 'rgba(243,231,207,.07)'; g.strokeStyle = 'rgba(243,231,207,.4)'; g.lineWidth = 1.5;
+    g.fillStyle = 'rgba(243,231,207,.07)'; g.strokeStyle = k ? INK.cream : 'rgba(243,231,207,.45)'; g.lineWidth = k ? 2.5 : 1.5;
     g.beginPath(); g.arc(bx, by, r, 0, 7); g.fill(); g.stroke();
     if (!k) { g.fillStyle = 'rgba(243,231,207,.5)'; for (let i = 0; i < 4; i++) { g.save(); g.translate(bx, by); g.rotate(i * Math.PI / 2); g.beginPath(); g.moveTo(r - 7, 0); g.lineTo(r - 15, -5.5); g.lineTo(r - 15, 5.5); g.fill(); g.restore(); } }
-    g.fillStyle = INK.cream; g.beginPath(); g.arc(k ? k.x : bx, k ? k.y : by, r * 0.4, 0, 7); g.fill();
+    g.fillStyle = INK.cream; g.beginPath(); g.arc(bx + thumb.x, by + thumb.y, r * 0.42, 0, 7); g.fill();
     const f = controls.fire, down = controls.fireId !== null;
     g.fillStyle = down ? '#a5361f' : '#c8452f'; g.beginPath(); g.arc(f.x, f.y, f.r * (down ? 0.94 : 1), 0, 7); g.fill();
-    g.fillStyle = INK.cream; g.beginPath(); g.arc(f.x, f.y, f.r * 0.24, 0, 7); g.fill();
+    g.fillStyle = '#fff'; g.font = `700 ${f.r * 0.36}px 'Nunito Sans', system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('FIRE', f.x, f.y + 1);
     g.globalAlpha = 1;
   };
   return R;
@@ -520,14 +515,13 @@ function makeAudio(ctx) {
     unlock() { if (!allowed || !Ctor) return; try { if (!ac) ac = new Ctor(); if (ac.state === 'suspended') ac.resume().catch(() => {}); } catch (e) { ac = null; } },
     fire: seat => knock(seat ? 210 : 290, 0.11, 0.22),
     bounce: seat => { const n = performance.now(); if (n - lastClick < 28) return; lastClick = n; knock(seat ? 1150 : 1500, 0.035, 0.07, 'sine', 700); },
-    pin: () => { knock(880, 0.09, 0.2, 'sine', 620); knock(1320, 0.05, 0.1, 'sine', 900); },
     boom: () => { knock(150, 0.4, 0.4, 'triangle', 38); knock(95, 0.3, 0.2, 'square', 30); },
     count: last => knock(last ? 740 : 494, 0.12, 0.14, 'sine', last ? 740 : 494)
   };
 }
 
 // ---- 10_main.js ----
-// Lifecycle: a solo range that plays at once, and a two-player match run by the room's host.
+// Lifecycle: a two-player match run by the room's host, and an arena to warm up in until one starts.
 // The host alone judges hits, ends rounds and starts them; everyone reads the result from r/now.
 const CSS = `
 .cy{font-family:'Nunito Sans',system-ui,sans-serif;color:${INK.cream};-webkit-user-select:none;user-select:none}
@@ -538,6 +532,7 @@ const CSS = `
 .cy .who b{font:400 26px/1 'DM Serif Display',Georgia,serif;font-variant-numeric:tabular-nums}
 .cy button{pointer-events:auto;min-height:44px;padding:0 18px;border:0;border-radius:8px;font:700 15px/1 'Nunito Sans',system-ui,sans-serif;background:${INK.cream};color:${INK.room};touch-action:manipulation}
 .cy button.quiet{background:transparent;color:${INK.cream};box-shadow:inset 0 0 0 1.5px rgba(243,231,207,.45)}
+.cy button.hot{background:#c8452f;color:#fff} .cy em{white-space:nowrap;font-style:normal;font-size:13px;color:${INK.muted}}
 .cy button:active{transform:translateY(1px)} .cy button:disabled{opacity:.55} .cy button:focus-visible{outline:3px solid #e8b45a;outline-offset:2px}
 .cy .panel{position:absolute;transform:translate(-50%,-50%);width:min(290px,80%);box-sizing:border-box;padding:22px 20px 20px;border-radius:12px;background:${INK.room};box-shadow:0 0 0 2px ${INK.railTop},0 10px 30px rgba(0,0,0,.45);text-align:center;pointer-events:auto}
 .cy .panel h2{margin:0;font:400 32px/1.1 'DM Serif Display',Georgia,serif;overflow-wrap:anywhere} .cy .panel p{margin:8px 0 18px;font-size:15px;line-height:1.4;color:${INK.muted}}
@@ -553,12 +548,12 @@ window.plethoraBit = {
     for (const f of [['DM Serif Display', 'dm-serif-display', '400'], ['Nunito Sans', 'nunito-sans', '700']]) Promise.resolve(ctx.loadFont(f[0], f[1], '1.0.0', { weight: f[2] })).catch(() => {});
 
     const ui = ctx.createRoot({ className: 'cy', layer: 'overlay', input: 'passthrough' });
-    ui.innerHTML = `<style>${CSS}</style><div class="bar"><div class="who" data-l><i></i><b></b><span></span></div><button data-play hidden>Play together</button><div class="who" data-r><span></span><b></b><i></i></div></div>
+    ui.innerHTML = `<style>${CSS}</style><div class="bar"><div class="who" data-l><i></i><b></b><span></span></div><button data-play class="hot" hidden>Play together</button><em hidden>Online play is off here</em><div class="who" data-r><span></span><b></b><i></i></div></div>
       <div class="panel" role="dialog" hidden><h2></h2><p></p><div><button data-quit class="quiet">Leave</button><button data-go></button></div></div><div class="toast" role="status" hidden></div>`;
     const $ = q => ui.querySelector(q);
-    const el = { bar: $('.bar'), left: $('[data-l]'), right: $('[data-r]'), play: $('[data-play]'), panel: $('.panel'), title: $('h2'), sub: $('p'), quit: $('[data-quit]'), go: $('[data-go]'), toast: $('.toast') };
+    const el = { bar: $('.bar'), left: $('[data-l]'), right: $('[data-r]'), play: $('[data-play]'), off: $('em'), panel: $('.panel'), title: $('h2'), sub: $('p'), quit: $('[data-quit]'), go: $('[data-go]'), toast: $('.toast') };
 
-    let mode = 'solo', world = null, solo = null, round = null, now = 0;
+    let mode = 'warmup', world = null, warmup = 'ready', round = null, now = 0;
     let shots = 0, lastCount = '', toastUntil = 0, stickyToast = '';
     let pending = null, writing = false, retryAt = 0, dutyAt = 0, goneSince = 0, aloneSince = 0;
 
@@ -567,7 +562,7 @@ window.plethoraBit = {
     const nameOf = id => { const p = net.players.find(q => q.id === id); return (p && p.name) || 'Opponent'; };
     const controls = makeControls(ctx, R.canvas, () => {
       audio.unlock();
-      if (mode === 'solo' && solo.state === 'ready') { solo.state = 'play'; ctx.platform.start({ mode: 'solo' }); }
+      if (mode === 'warmup' && warmup === 'ready') { warmup = 'play'; ctx.platform.start({ mode: 'warmup' }); }
       ctx.platform.interact({ type: 'touch' });
     });
 
@@ -583,17 +578,10 @@ window.plethoraBit = {
 
     const panel = (title, sub, go, quit) => { setText(el.title, title); setText(el.sub, sub); setText(el.go, go || ''); el.go.hidden = !go; el.go.disabled = false; el.quit.hidden = !quit; el.panel.hidden = false; };
 
-    // ---- solo range ----
-    const toSolo = () => {
-      mode = 'solo'; round = null; pending = null; stickyToast = ''; el.panel.hidden = true;
-      solo = { state: 'ready', ms: 0 };
-      show(makeWorld({ seed: Math.floor(Math.random() * 4294967296), seats: ['solo'], me: 0, pins: true }));
-    };
-    const endSolo = won => {
-      solo.state = 'over';
-      const t = (solo.ms / 1000).toFixed(1) + ' s', down = world.pins.filter(p => !p.up).length;
-      if (won) { panel('Cleared', `All ${CFG.pins} pins in ${t}.`, 'New maze'); haptic('success'); ctx.platform.complete({ timeMs: Math.round(solo.ms) }); }
-      else { panel('Own goal', `Your shell came back. ${down} of ${CFG.pins} pins down.`, 'New maze'); ctx.platform.fail({ pins: down }); }
+    // ---- warm-up: your tank in an arena, no objective ----
+    const toWarmup = () => {
+      mode = 'warmup'; round = null; pending = null; stickyToast = ''; el.panel.hidden = true; warmup = 'ready';
+      show(makeWorld({ seed: Math.floor(Math.random() * 4294967296), seats: ['me'], me: 0 }));
     };
 
     const knockOut = seat => {
@@ -615,7 +603,7 @@ window.plethoraBit = {
       const before = round && v.n === round.n ? round.end : null;
       if (!round || v.n > round.n) {
         mode = 'match'; round = v; goneSince = 0; lastCount = ''; stickyToast = ''; el.panel.hidden = true;
-        show(makeWorld({ seed: v.seed, seats: v.seats, me: v.seats.indexOf(net.me), pins: false }));
+        show(makeWorld({ seed: v.seed, seats: v.seats, me: v.seats.indexOf(net.me) }));
         ctx.platform.start({ mode: 'match', round: v.n });
       }
       round = v;
@@ -699,13 +687,13 @@ window.plethoraBit = {
     net.on('event', ({ from, type, data }) => { if (type === 'fire') onFire(from, data); else if (type === 'fix' || type === 'no') onRuling(type, from, data); });
     net.on('lock', ({ locked }) => {
       if (locked) { const v = net.round(); if (v && !v.end) applyRound(v); return; }
-      if (mode === 'match') { const left = round.end && round.end.why === 'left'; toSolo(); if (left) toast('Your opponent left'); }
+      if (mode === 'match') { const left = round.end && round.end.why === 'left'; toWarmup(); if (left) toast('Your opponent left'); }
     });
     net.on('status', ({ status }) => {
-      if (status === 'live') { stickyToast = ''; if (net.locked()) applyRound(net.round()); else if (mode === 'match') toSolo(); return; }
+      if (status === 'live') { stickyToast = ''; if (net.locked()) applyRound(net.round()); else if (mode === 'match') toWarmup(); return; }
       if (mode !== 'match') return;
       if (status === 'reconnecting') { stickyToast = 'Reconnecting…'; controls.reset(); }
-      else { toSolo(); toast('Connection lost'); }
+      else { toWarmup(); toast('Connection lost'); }
     });
 
     const lobby = net.room && net.room.lobby;
@@ -717,7 +705,7 @@ window.plethoraBit = {
 
     ctx.listen(el.go, 'click', () => {
       audio.unlock();
-      if (mode === 'solo') { toSolo(); return; }
+      if (mode === 'warmup') { toWarmup(); return; }
       if (!round || !round.end || el.go.disabled) return;
       el.go.disabled = true; const n = round.n;
       net.vote(n).then(res => {
@@ -725,22 +713,20 @@ window.plethoraBit = {
         if (res && res.ok) setText(el.sub, `Waiting for ${nameOf(round.seats[1 - world.me])}…`); else el.go.disabled = false;
       });
     });
-    ctx.listen(el.quit, 'click', async () => { await net.leave(); if (mode === 'match') toSolo(); });
+    ctx.listen(el.quit, 'click', async () => { await net.leave(); if (mode === 'match') toWarmup(); });
 
     // ---- frame ----
     const steer = (t, input, dt, other) => { const n = Math.max(1, Math.ceil(dt * 60)); for (let i = 0; i < n; i++) stepTank(t, input, dt / n, world.boxes, other); };
     const bounce = s => audio.bounce(s.owner);
 
-    const updateSolo = (dt, input) => {
-      const playing = solo.state === 'play', t = world.tanks[0];
+    const updateWarmup = (dt, input) => {
+      const t = world.tanks[0], playing = warmup === 'play';
       now += dt * 1000;
       if (playing) {
-        solo.ms += dt * 1000; steer(t, input, dt, null);
-        if (input.fire && canShoot(world, 0, now)) { addShell(world, 's' + ++shots, 0, launchFrom(t), now); audio.fire(0); haptic('light'); }
+        steer(t, input, dt, null);
+        if (input.fire && canShoot(world, 0, now)) { addShell(world, 'w' + ++shots, 0, launchFrom(t), now); audio.fire(0); haptic('light'); }
       }
-      let hit = false;
-      for (const h of stepShells(world, now, playing, bounce)) { if (h.pin) { R.burst(h.pin.x, h.pin.y, -1, now); audio.pin(); haptic('light'); } else { knockOut(h.seat); hit = true; } }
-      if (playing) { if (hit) endSolo(false); else if (world.pins.every(p => !p.up)) endSolo(true); }
+      if (stepShells(world, now, playing, bounce).length) { warmup = 'over'; knockOut(0); ctx.platform.fail({}); panel('Tank destroyed', 'Your own shell came back.', 'New arena'); }
     };
 
     const updateMatch = (dt, input) => {
@@ -757,7 +743,7 @@ window.plethoraBit = {
       } else mine.vx = mine.vy = mine.w = 0;
       net.stream(round.n, mine);
 
-      const hits = stepShells(world, now, net.host && open, bounce).filter(h => h.seat !== undefined);
+      const hits = stepShells(world, now, net.host && open, bounce);
       if (hits.length) {
         const out = [...new Set(hits.map(h => h.seat))].sort();
         endRound(out, out.length > 1 ? -1 : 1 - out[0], 'hit', out.length > 1 ? -1 : hits[0].shell.owner);
@@ -769,11 +755,12 @@ window.plethoraBit = {
       const match = mode === 'match', seat = match ? world.me : 0;
       const [li, lb, ls] = [el.left.children[0], el.left.children[1], el.left.children[2]], [rs, rb, ri] = el.right.children;
       li.style.background = INK.side[seat].body;
-      setText(lb, match ? String(round.wins[seat]) : String(world.pins.filter(p => p.up).length));
-      setText(ls, match ? 'You' : 'pins left');
+      setText(lb, match ? String(round.wins[seat]) : '');
+      setText(ls, match ? 'You' : 'Warm-up');
       el.right.hidden = !match;
       if (match) { ri.style.background = INK.side[1 - seat].body; setText(rb, String(round.wins[1 - seat])); setText(rs, nameOf(round.seats[1 - seat])); }
-      el.play.hidden = match || !kit || lobby.state !== 'idle';
+      const online = !!kit && lobby.state !== 'off';
+      el.play.hidden = match || !online || lobby.state !== 'idle'; el.off.hidden = match || online;
       const temp = performance.now() < toastUntil; if (!temp && stickyToast) setText(el.toast, stickyToast);
       el.toast.hidden = !temp && !stickyToast;
     };
@@ -781,22 +768,22 @@ window.plethoraBit = {
     const tick = dtMs => {
       const dt = Math.min(0.08, Math.max(0.001, dtMs / 1000)), input = controls.read();
       if (performance.now() >= dutyAt) { dutyAt = performance.now() + 200; hostDuties(); flush(); }
-      if (mode === 'match') updateMatch(dt, input); else updateSolo(dt, input);
+      if (mode === 'match') updateMatch(dt, input); else updateWarmup(dt, input);
       const wait = mode === 'match' ? round.t0 - now : 0;
       const count = wait > 0 ? String(Math.min(3, Math.ceil(wait / 1000))) : '';
       if (count !== lastCount) { if (mode === 'match' && !round.end) audio.count(count === ''); lastCount = count; }
       const pulse = mode === 'match' ? (wait > 0 ? 0.55 + 0.45 * Math.sin(now / 160) : Math.max(0, 1 + wait / 900)) : 0;
-      R.frame(world, now, controls, { count, pulse, active: mode === 'solo' ? solo.state !== 'over' : wait <= 0 && !round.end });
+      R.frame(world, now, controls, { count, pulse, active: mode === 'warmup' ? warmup !== 'over' : wait <= 0 && !round.end });
       hud();
     };
 
-    toSolo();
+    toWarmup();
     ctx.onResize(layout, { immediate: true });
     tick(16);
     ctx.markVisualReady('table'); ctx.platform.ready();
     ctx.game.loop({ update: tick });
     if (net.locked()) applyRound(net.round());
-    if (window.__caromDev) window.__carom = { net, controls, applyRound, get world() { return world; }, get round() { return round; }, get mode() { return mode; }, get solo() { return solo; }, get now() { return now; } };
+    if (window.__caromDev) window.__carom = { net, controls, get view() { return R.view; }, applyRound, get world() { return world; }, get round() { return round; }, get mode() { return mode; }, get warmup() { return warmup; }, get now() { return now; } };
   }
 };
 

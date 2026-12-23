@@ -9,10 +9,10 @@ const ok = (n, note) => console.log('ok  ' + n + (note ? '  (' + note + ')' : ''
   const A = await open('Ana', 402, 874), B = await open('Bo', 360, 740), both = [A, B];
   const see = (p, f, a) => p.evaluate(f, a), until = (p, f, a, t = 15000) => p.waitForFunction(f, a, { timeout: t });
   try {
-    assert.strictEqual(await see(A, () => __carom.mode), 'solo'); await shot(A, 'solo');
+    assert.strictEqual(await see(A, () => __carom.mode), 'warmup'); await shot(A, 'warmup');
     await A.tap('[data-play]'); assert.strictEqual(await see(A, () => window.__kitOpened), 1); ok('plays alone first; play together opens the lobby kit');
     await see(A, () => __ctx.room.lobby.join()); await see(B, () => __ctx.room.lobby.join()); await until(A, () => __ctx.room.players.length === 2);
-    assert.strictEqual(await see(B, () => __carom.mode), 'solo'); // Round 1 uses a maze where shots from B's spawn do not come straight back, so the scripted checks finish.
+    assert.strictEqual(await see(B, () => __carom.mode), 'warmup'); // Round 1 uses a maze where shots from B's spawn do not come straight back, so the scripted checks finish.
     await see(A, seed => { const real = Math.random; Math.random = () => { Math.random = real; return seed / 4294967296; }; }, 976); await see(A, () => __ctx.room.lobby.start());
     for (const p of both) await until(p, () => __carom.mode === 'match');
     const maze = p => see(p, () => JSON.stringify(__carom.world.maze.rects)); const m1 = await maze(A);
@@ -24,10 +24,17 @@ const ok = (n, note) => console.log('ok  ' + n + (note ? '  (' + note + ')' : ''
     // Real touch on both phones at once: B drives and turns with one thumb while firing with the other.
     const cdp = await B.context().newCDPSession(B), touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
     const before = await see(B, () => ({ ...__carom.world.tanks[1] }));
-    await touch('touchStart', [[85, 560, 1]]); await touch('touchMove', [[125, 540, 1]]); await touch('touchStart', [[125, 540, 1], [280, 560, 2]]); await sleep(700);
+    const pad = await see(B, () => ({ ...__carom.controls.base, r: __carom.controls.radius, f: __carom.controls.fire }));
+    await touch('touchStart', [[pad.x, pad.y, 1]]); await touch('touchMove', [[pad.x + pad.r * 0.7, pad.y - pad.r * 0.7, 1]]); await touch('touchStart', [[pad.x + pad.r * 0.7, pad.y - pad.r * 0.7, 1], [pad.f.x, pad.f.y, 2]]); await sleep(300);   // inside the own-shell grace
     const during = await see(B, () => ({ t: { ...__carom.world.tanks[1] }, shells: __carom.world.shells.length, drive: !!__carom.controls.stick }));
     assert(during.shells >= 1 && during.drive && during.t.a !== before.a); await shot(B, 'touch'); ok('stick and fire work together', during.shells + ' shells while steering');
     await touch('touchCancel', []); await sleep(80); assert(await see(B, () => !__carom.controls.stick && __carom.controls.fireId === null)); assert.strictEqual(await see(B, () => scrollY + (visualViewport.scale - 1)), 0); ok('touch cancel releases both; no scroll or zoom');
+    // One shot along a heading that simulation says never comes back to the shooter, so the round goes on.
+    const clearShells = async () => { for (const p of both) await see(p, () => { __carom.world.shells.length = 0; }); };
+    await clearShells(); await sleep(450 + lagMs * 2); await clearShells();
+    const lib = require('./load')('makeMaze, launchFrom, makeShell, advanceShell'), arena = lib.makeMaze(await see(A, () => __carom.round.seed)), home = arena.spawns[1];
+    const safe = Array.from({ length: 63 }, (_, i) => i / 10 - 3.1).find(a => { const t = { x: home.x, y: home.y, a }, q = lib.makeShell('q', 1, lib.launchFrom(t), 0, arena.rects); for (let i = 0; i < 840; i++) { lib.advanceShell(q, 1 / 120, arena.rects); if (arena.spawns.some((h, k) => (k === 0 || i > 12) && Math.hypot(q.x - h.x, q.y - h.y) < 0.5)) return false; } return true; });
+    assert(safe !== undefined, 'no safe heading'); await see(B, t => Object.assign(__carom.world.tanks[1], t, { speed: 0, spin: 0 }), { x: home.x, y: home.y, a: safe }); await sleep(250 + lagMs); await B.touchscreen.tap(pad.f.x, pad.f.y); await sleep(350);
     // Snapshot the shells on both phones, advance the earlier snapshot to the later tick, and demand exact equality.
     await sleep(lagMs * 2); const sim = require('./load')('makeMaze, advanceShell, CFG'), rects = sim.makeMaze(await see(A, () => __carom.round.seed)).rects;
     const snap = p => see(p, () => __carom.world.shells.map(s => ({ ...s }))), sa = await snap(A), sb = await snap(B); let same = 0;
@@ -39,6 +46,14 @@ const ok = (n, note) => console.log('ok  ' + n + (note ? '  (' + note + ')' : ''
     for (const k of ['KeyW', 'KeyS', 'KeyD', 'KeyW', 'KeyS']) { await see(B, c => { __carom.controls.keys.clear(); __carom.controls.keys.add(c); }, k); await sleep(450); } await see(B, () => __carom.controls.reset());
     const jump = await watch; await sleep(600 + lagMs * 2); const at = p => see(p, () => { const t = __carom.world.tanks[1]; return [t.x, t.y]; }), [xa, xb] = [await at(A), await at(B)], gap = Math.hypot(xa[0] - xb[0], xa[1] - xb[1]);
     assert(jump < 0.2, 'jump ' + jump); assert(gap < 0.03, 'gap ' + gap); ok('remote tank moves smoothly and ends in the same place', `largest frame step ${jump.toFixed(3)}, final gap ${gap.toFixed(4)} cells`);
+
+    // Each phone moves only its own tank, on both screens.
+    const poses = p => see(p, () => __carom.world.tanks.map(t => [t.x, t.y, t.a]));
+    for (const [who, own] of [[A, 0], [B, 1]]) {
+      const was = await poses(A); await see(who, () => { __carom.controls.keys.add('KeyD'); __carom.controls.keys.add('KeyW'); }); await sleep(350); await see(who, () => __carom.controls.reset()); await sleep(500 + lagMs * 2);
+      for (const view of [A, B]) { const is = await poses(view), moved = is.map((t, i) => Math.hypot(t[0] - was[i][0], t[1] - was[i][1]) + Math.abs(t[2] - was[i][2])); assert(moved[own] > 0.1 && moved[1 - own] < 0.01, 'independent control ' + moved); }
+    }
+    ok('each player controls only their own tank');
 
     // A guest cannot decide anything: forged results are refused, forged shots ruled out.
     const forged = await see(B, () => __ctx.room.state.set('r/now', { ...__carom.round, end: { at: 1, out: [0], win: 1, why: 'hit', by: 1 } })); assert.deepStrictEqual(forged, { ok: false, reason: 'host-only' });
@@ -71,7 +86,7 @@ const ok = (n, note) => console.log('ok  ' + n + (note ? '  (' + note + ')' : ''
     // The host walks out mid-round: the guest inherits the room and wins; nobody is left frozen.
     await A.tap('[data-go]'); await B.tap('[data-go]'); for (const p of both) await until(p, () => __carom.round.n === 3 && __carom.now > __carom.round.t0);
     await A.context().close(); await until(B, () => __carom.round && __carom.round.end && __carom.round.end.why === 'left' && !document.querySelector('.panel').hidden); assert.strictEqual(await B.innerText('h2'), 'You win'); await shot(B, 'left');
-    await until(B, () => __carom.mode === 'solo' && !__ctx.room.locked); ok('host leaves mid-round: guest wins, room unlocks, solo resumes');
+    await until(B, () => __carom.mode === 'warmup' && !__ctx.room.locked); ok('host leaves mid-round: guest wins, room unlocks, warm-up resumes');
     assert.deepStrictEqual(await see(B, () => __calls.errors), []); ok('no page errors', JSON.stringify(relay.log));
   } catch (e) { console.error('FAIL', e.message.split('\n').slice(0, 6).join('\n')); for (const p of both) if (!p.isClosed()) console.error(await see(p, () => JSON.stringify({ mode: __carom.mode, round: __carom.round, errors: __calls.errors })).catch(() => '')); process.exitCode = 1; }
   await browser.close(); relay.close();

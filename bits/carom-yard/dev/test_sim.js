@@ -75,8 +75,8 @@ test('tank against tank: solid', () => {
   const p = L.boxPush(a, b); assert(!p || p.depth < 1e-3);
 });
 
-test('own shell: harmless until it has left the hull and bounced', () => {
-  const m = L.makeMaze(3), t = L.makeTank(m.spawns[0]), sh = L.makeShell('x', 0, L.launchFrom(t), 0, m.rects);
-  let hitAt = -1; for (let i = 0; i < 840 && hitAt < 0; i++) { L.advanceShell(sh, 1 / 120, m.rects); if (L.shellHitsTank(sh, t, true)) hitAt = sh.bounces; }
-  assert(hitAt === -1 || hitAt > 0);
+test('own shell: harmless at point blank, deadly on a later return; the opponent has no grace', () => {
+  const wall = [{ x0: 1.4, y0: -9, x1: 1.5, y1: 9 }, { x0: -3, y0: -9, x1: -2.9, y1: 9 }], t = L.makeTank({ x: 1, y: 0, a: 0 });
+  const firstHit = own => { const sh = L.makeShell('x', 0, L.launchFrom(t), 0, wall); for (; sh.tick < 840;) { L.advanceShell(sh, 1 / 120, wall); sh.tick++; if (L.shellHitsTank(sh, t, own)) return { ms: sh.tick / 0.12, bounces: sh.bounces }; } return null; };
+  const own = firstHit(true), other = firstHit(false); assert(own && own.ms >= CFG.shell.ownGraceMs && own.bounces >= 2, JSON.stringify(own)); assert(other.ms < 100);
 });
