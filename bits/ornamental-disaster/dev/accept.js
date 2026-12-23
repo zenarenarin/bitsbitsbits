@@ -31,6 +31,7 @@ const until = (d, s) => d.page.waitForFunction(s => __od.run.state === s, s, { t
     const a = await open({ query: '?nolib' }); check((await logs(a, 'error')).length === 1 && (await logs(a, 'ready')).length === 1, 'a failed library load is reported and shown, not a blank screen'); check(/reopen/i.test(await a.page.textContent('[data-k=name]')), 'and the player is told'); await a.close();
     const b = await open({ query: '?offline' }); await b.ready(); await b.drag('R2', 1); await b.ready(); await b.page.tap('[data-k=bank]'); await b.page.waitForTimeout(1700); check(/could not be reached/.test(await b.page.textContent('[data-k=board]')), 'offline bank says so honestly'); await b.page.tap('[data-k=again]'); await b.ready(); check((await b.state()).state === 'ready', 'and replay still works'); check(!b.errors.length, 'no errors ' + b.errors); await b.close();
     const c = await open(); await c.ready(); await c.page.setViewportSize({ width: 390, height: 700 }); await c.page.waitForTimeout(200); await c.drag('L1', 2); await c.ready(); check((await c.state()).hung === 1, 'dragging still lands after a resize'); await c.close();
+    const e = await open({ query: '?old' }); await e.ready(); await e.drag('R1', 5); await e.ready(); check((await e.state()).score === 40 && !e.errors.length, 'plays on a phone without OffscreenCanvas ' + e.errors); await e.close();
     process.exit(bad ? 1 : 0);
   }
   const touch = mode === 'touch', d = await open({ touch, w: touch ? 402 : 900, h: touch ? 874 : 760 });

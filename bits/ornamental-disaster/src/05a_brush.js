@@ -44,10 +44,10 @@ class Brush {
 // Something painted once and stamped every frame. (ox, oy): where its own origin sits inside it. res: pixels per unit.
 class Sprite {
   constructor(w, h, ox, oy, res, seed, paint) {
+    const off = typeof OffscreenCanvas !== 'undefined'; if (!off) res = Math.min(res, 510 / Math.max(w, h)); // Plethora's own sprites stop at 512 px: softer on old phones, never missing
     Object.assign(this, { w, h, ox, oy, res });
-    const pw = Math.max(1, Math.ceil(w * res)), ph = Math.max(1, Math.ceil(h * res));
-    if (typeof OffscreenCanvas !== 'undefined') this.c = new OffscreenCanvas(pw, ph); else { this.c = document.createElement('canvas'); this.c.width = pw; this.c.height = ph; }
-    const g = this.c.getContext('2d'); g.scale(res, res); g.translate(ox, oy); paint(g, new Brush(g, seed));
+    const width = Math.max(1, Math.ceil(w * res)), height = Math.max(1, Math.ceil(h * res)), draw = g => { g.save(); g.scale(res, res); g.translate(ox, oy); paint(g, new Brush(g, seed)); g.restore(); };
+    if (off) { this.c = new OffscreenCanvas(width, height); draw(this.c.getContext('2d')); } else this.c = Sprite.host.visual.sprite.custom({ width, height, draw }, { maxSize: 512, maxDpr: 1 }).canvas();
   }
   // where the paint is, for each strip between the given edges: across (columns) or down (rows of a sprite bent the other way)
   extent(edges, down) {

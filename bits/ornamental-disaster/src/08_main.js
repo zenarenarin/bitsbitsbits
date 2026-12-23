@@ -2,7 +2,7 @@
 window.plethoraBit = {
   meta: { title: 'Ornamental Disaster', runtime: 'plethora-bit@2', tags: ['arcade', 'physics', 'christmas'], permissions: ['audio', 'haptics', 'storage'] },
   async init(ctx) {
-    const cfg = CONFIG, caps = ctx.capabilities || {};
+    Sprite.host = ctx; const cfg = CONFIG, caps = ctx.capabilities || {};
     const tune = (id, dflt) => { try { const v = ctx.tune && ctx.tune.number(id); return Number.isFinite(v) ? v : dflt; } catch (e) { return dflt; } };
     const strength = tune('branch_strength', 1); cfg.branches.forEach(b => { b.capacity *= strength; });
     cfg.stand.halfWidth = tune('stand_width', cfg.stand.halfWidth);

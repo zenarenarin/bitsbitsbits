@@ -8,7 +8,7 @@
 const host = document.getElementById('bit'), q = new URLSearchParams(location.search), log = window.__log = [];
 const phone = q.get('frame') !== 'legacy', cleanups = [], call = n => (...a) => { log.push([n, ...a]); };
 const place = (e, o) => { e.style.position = 'absolute'; e.style.inset = '0'; e.style.width = e.style.height = '100%'; e.style.zIndex = { background: 0, content: 10, overlay: 20 }[o.layer] || 10; e.style.pointerEvents = o.input === 'passthrough' ? 'none' : 'auto'; e.style.touchAction = o.touchAction || ''; host.appendChild(e); return e; };
-const surfaces = [];
+const surfaces = []; if (q.has('old')) delete window.OffscreenCanvas; // ?old: a phone without it
 const ctx = {
   get width() { return host.clientWidth; }, get height() { return host.clientHeight; }, dpr: devicePixelRatio, nativeDpr: devicePixelRatio,
   safeArea: phone ? { top: 62, right: 0, bottom: 34, left: 0 } : { top: 0, right: 0, bottom: 120, left: 0 }, contentSafeArea: phone ? { top: 62, right: 0, bottom: 108.5, left: 0 } : undefined,
@@ -20,6 +20,7 @@ const ctx = {
   timeout: (fn, ms) => { setTimeout(fn, ms); }, onDestroy(fn) { cleanups.push(fn); }, markVisualReady: call('visual'),
   loadScript: () => new Promise((ok, no) => { if (q.has('nolib')) return no(new Error('blocked')); const s = document.createElement('script'); s.src = 'vendor/matter.min.js'; s.onload = () => ok(); s.onerror = no; document.head.appendChild(s); }),
   loadFont: async () => null,
+  visual: { sprite: { custom({ width, height, draw }, { maxSize = 256 } = {}) { if (Math.max(width, height) > Math.min(512, maxSize)) throw new Error('sprite too large'); const c = document.createElement('canvas'); c.width = width; c.height = height; draw(c.getContext('2d')); return { canvas: () => c }; } } },
   storage: { get: k => JSON.parse(localStorage.getItem('od_' + k)), set: (k, v) => localStorage.setItem('od_' + k, JSON.stringify(v)) },
   platform: Object.fromEntries(['ready', 'start', 'interact', 'milestone', 'complete', 'fail', 'error', 'haptic', 'setScore'].map(n => [n, call(n)])),
   game: {

@@ -70,12 +70,12 @@ class Art {
   // and make a new one once any bough, hook or colour has shifted by more than a quarter of a unit. False while it falls.
   // On a phone that cannot keep up, paintings made mid-swing are coarser, and a sharp one follows as soon as it settles.
   still(game) {
-    const v = this.view, { bodies, structure: s } = game; if (v.zoom < 0.999 || bodies.falling) { this.pose = null; return false; }
+    const v = this.view, { bodies, structure: s } = game; if (v.zoom < 0.999 || bodies.falling || typeof OffscreenCanvas === 'undefined') { this.pose = null; return false; }
     const now = [bodies.pose(0, -430).x, game.glow * 12]; s.branches.forEach((b, i) => { const p = bodies.branchPoint(i, b.length), m = bodies.branchPoint(i, b.length / 2), hot = Math.max(0, s.liveStress(b) - this.cfg.bands.significant); now.push(p.x, p.y, m.y, b.broken ? 99 : hot * 12, b.cracking ? b.cracking.t * 40 : 0); });
     for (const it of bodies.items) if (it.state === 'hung') now.push(it.body.position.x / 3, it.body.position.y / 3); // only their shadows are in here
     const moved = !this.pose || this.pose.length !== now.length || now.some((x, i) => Math.abs(x - this.pose[i]) > 0.25); this.calm = moved ? 0 : this.calm + 1;
     if (moved || (this.fine < this.dpr && this.calm > 6)) {
-      const busy = moved && this.pose && this.lag > 24, d = this.fine = busy ? Math.min(this.dpr, 1.1) : this.dpr; this.pose = now; const w = Math.ceil(v.W * d), h = Math.ceil((v.floorY + 24) * d); if (!this.layer) this.layer = document.createElement('canvas'); if (this.layer.width !== w || this.layer.height !== h) { this.layer.width = w; this.layer.height = h; }
+      const busy = moved && this.pose && this.lag > 24, d = this.fine = busy ? Math.min(this.dpr, 1.1) : this.dpr; this.pose = now; const w = Math.ceil(v.W * d), h = Math.ceil((v.floorY + 24) * d); if (!this.layer) this.layer = new OffscreenCanvas(w, h); if (this.layer.width !== w || this.layer.height !== h) { this.layer.width = w; this.layer.height = h; }
       const g = this.layer.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); g.setTransform(d * v.scale, 0, 0, d * v.scale, d * v.ox, d * v.floorY); this.growing(g, game);
     }
     return true;
