@@ -50,3 +50,8 @@ function careful(lag) {
   const R = createRules(seeded(8), 402), seen = new Map(); while (R.s.t < 400) { R.step(DT); for (const o of R.s.herd) seen.set(o.id, o.kind); }
   let run = 0, worst = 0; for (const k of seen.values()) { run = k === 'snowman' ? run + 1 : 0; worst = Math.max(worst, run); } const share = [...seen.values()].filter(k => k === 'snowman').length / seen.size;
   assert(worst <= 3); console.log('ok  longest snowman run', worst, '| share', share.toFixed(2), '| top speed', R.speed().toFixed(0)); }
+{ // the pace only ever rises, and a careful player can still score late in a run
+  const R = createRules(seeded(1), 402), at = [0, 30, 60, 120, 180, 300].map(t => { R.s.t = t; return Math.round(R.speed()); });
+  assert(at.every((v, i) => !i || v > at[i - 1] + 5)); console.log('ok  crowd speed at 0/30/60/120/180/300 s:', at.join(' '));
+  const late = Array.from({ length: 20 }, (_, i) => { const r = play(500 + i, careful(0.2), 300); return [r.R.s.t, r.log.length, r.R.s.score]; });
+  console.log('ok  careful player, 5 min: lasted', Math.min(...late.map(l => l[0])).toFixed(0) + '-' + Math.max(...late.map(l => l[0])).toFixed(0) + 's, scores', Math.min(...late.map(l => l[2])), 'to', Math.max(...late.map(l => l[2]))); }

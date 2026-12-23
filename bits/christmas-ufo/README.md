@@ -8,7 +8,7 @@ An endless one-touch arcade Bit for Plethora (`plethora-bit@2`, no dependencies)
 | Mouse | Move to steer, hold to beam |
 | Keyboard | ←/→ or A/D to steer, hold Space to beam |
 
-A reindeer is worth 10. A snowman held in the beam for about half a second breaks and costs a life; let go sooner and it drops back unharmed. Three mistakes end the run. A reindeer that walks past costs nothing.
+A reindeer is worth 10. A snowman held in the beam for about half a second breaks and costs a life; let go sooner and it drops back unharmed. Three mistakes end the run. The crowd, the UFO and the beam all speed up steadily as the run goes on. A reindeer that walks past costs nothing.
 
 ## Where these rules come from
 

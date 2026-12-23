@@ -75,7 +75,7 @@ window.plethoraBit = {
     const hover = () => Math.sin(clock * 1.6) * 3;
     const heightY = h => mix(L.ground + 4, L.ufo - 6, h);
 
-    const sizeAt = h => 1.14 * (1 - 0.8 * Math.pow(h, 2.2));
+    const sizeAt = h => 0.94 * (1 - 0.8 * Math.pow(h, 2.2));
 
     function update(dtMs) {
       const dt = Math.min(0.05, dtMs / 1000);

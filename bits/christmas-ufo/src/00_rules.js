@@ -5,8 +5,8 @@ const RULES = {
   cruise: 760, tow: 330,        // UFO top speed, beam off and on
   reach: 72,                    // half-width of the collecting area at the snow
   openS: 0.13,                  // beam opening time
-  liftS: 0.95,                  // sets the climb rate; a reindeer needs about 0.87 s
-  breakH: 0.42,                 // a snowman held to this height breaks (about 0.48 s)
+  liftS: 0.95,                  // sets the climb rate; a reindeer needs about 0.87 s at first, 0.6 s late on
+  breakH: 0.42,                 // a snowman held to this height breaks (0.48 s at first, 0.33 s late on)
   stunS: [0.7, 1.15],           // beam lost after the first and second mistake
   edge: 46
 };
@@ -19,7 +19,11 @@ function createRules(rand, width) {
     herd: [], events: [], sinceDeer: 0, gap: [0, 260], id: 0
   };
 
-  const speed = () => 60 + 92 * (1 - Math.exp(-s.t / 75));
+  // Everything quickens together: the crowd from 60 to 150 units a second after
+  // one minute, 200 after two and 270 at most; the UFO and beam up to 1.5 times.
+  const rush = () => 1 - Math.exp(-s.t / 110);
+  const speed = () => 60 + 210 * rush();
+  const quick = () => 1 + 0.5 * rush();
   const snowmen = () => 0.34 + 0.26 * (1 - Math.exp(-s.t / 80));
   const spacing = () => 128 + 74 * Math.exp(-s.t / 60);
   const twoWay = () => s.t > 22;
@@ -46,7 +50,7 @@ function createRules(rand, width) {
     if (!s.over) {
       if (u.drive) u.to = u.x + u.drive * 120;
       u.to = Math.max(30, Math.min(s.width - 30, u.to));
-      const top = beamOn() ? RULES.tow : RULES.cruise;
+      const top = (beamOn() ? RULES.tow : RULES.cruise) * quick();
       const want = Math.max(-top, Math.min(top, (u.to - u.x) * 11));
       u.v += (want - u.v) * Math.min(1, dt * 16);
       u.x += u.v * dt;
@@ -61,14 +65,14 @@ function createRules(rand, width) {
       if (live && !o.held && Math.abs(o.x - u.x) <= beamHalf(o.h)) { o.held = true; o.off = (o.x - u.x) / beamHalf(o.h); o.vh = 0; }
       if (!beamOn()) o.held = false;
       if (o.held) {
-        o.h += dt * (0.6 + 1.2 * o.h) / RULES.liftS;
+        o.h += dt * quick() * (0.6 + 1.2 * o.h) / RULES.liftS;
         o.x = u.x + o.off * beamHalf(o.h);
         if (o.kind === 'snowman' && o.h >= RULES.breakH) broke = broke || o;
       } else if (o.h > 0) {
         o.vh -= 5.2 * dt; o.h = Math.max(0, o.h + o.vh * dt);
         if (o.h === 0) { o.vh = 0; s.events.push({ type: 'land', o }); }
       } else {
-        o.x += o.dir * v * dt; o.stride += v * dt / 58;
+        o.x += o.dir * v * dt; o.stride += v * dt / 50;
       }
     }
 
