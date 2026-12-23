@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Santa's Last Delivery: dev harness</title>
+<style>html,body{margin:0;height:100%;background:#222;overflow:hidden}#bit{position:absolute;inset:0;overflow:hidden;touch-action:none}</style></head>
+<body><div id="bit"></div>
+<script>window.__SLD_DEV = true;</script>
+<script src="../main.js"></script>
+<script>
+// A small stand-in for the parts of the Plethora runtime this Bit uses.
+// ?top=62&bottom=108  content safe area   ?board=ok|empty|fail|slow   ?best=120   ?mute=1
+const q = new URLSearchParams(location.search), host = document.getElementById('bit'), calls = window.__calls = [], store = q.get('mute') ? { muted: 'true' } : {};
+const area = { top: +(q.get('top') || 0), bottom: +(q.get('bottom') || 0), left: 0, right: 0 }, mode = q.get('board') || 'ok', clean = [];
+const log = name => (...a) => { calls.push([name, ...a]); };
+let value = 0, frame = null, hostPaused = false;
+const later = (v, ms) => new Promise(r => setTimeout(() => r(v), ms));
+const ctx = {
+  get width() { return host.clientWidth; }, get height() { return host.clientHeight; },
+  get dpr() { return devicePixelRatio; }, get nativeDpr() { return devicePixelRatio; },
+  safeArea: area, contentSafeArea: area, capabilities: { audio: true, haptics: true, storage: true },
+  createCanvas() { const c = document.createElement('canvas'); c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none'; host.appendChild(c); return c; },
+  listen(t, e, f, o) { t.addEventListener(e, f, o); clean.push(() => t.removeEventListener(e, f, o)); },
+  onResize(cb) { addEventListener('resize', () => cb({ width: ctx.width, height: ctx.height })); },
+  onDestroy(f) { clean.push(f); }, markVisualReady() {},
+  storage: { get: k => (k in store ? JSON.parse(store[k]) : null), set: (k, v) => { store[k] = JSON.stringify(v); } },
+  platform: Object.fromEntries(['ready', 'start', 'interact', 'milestone', 'fail', 'complete', 'haptic', 'emit', 'error'].map(n => [n, log(n)])),
+  game: {
+    loop(o) { let last = performance.now(); const f = t => { if (!hostPaused) { o.update(t - last); o.render(); } last = t; frame = requestAnimationFrame(f); }; frame = requestAnimationFrame(f); clean.push(() => cancelAnimationFrame(frame)); return {}; },
+    score() {
+      return {
+        set(v) { value = v; }, reset() { value = 0; },
+        submit(c, o) { calls.push(['submit', value, o]); return mode === 'fail' ? Promise.reject(new Error('offline')) : later({ submitted: true }, mode === 'slow' ? 2500 : 60); },
+        rank() { return mode === 'fail' ? Promise.reject(new Error('offline')) : later({ viewerRank: q.get('best') ? { rank: 9, value: +q.get('best') } : null }, 30); },
+        leaderboard() { return later(mode === 'empty' ? { rows: [], viewerRank: null } : { rows: [{ rank: 1, userId: 'a', username: 'snowqueen_with_a_long_name', value: 128450 }, { rank: 2, userId: 'b', username: 'nico.las', value: 9310 }, { rank: 3, userId: 'c', username: 'rudolph', value: 725 }], viewerRank: { rank: 14, userId: 'me', value } }, 60); }
+      };
+    }
+  }
+};
+window.__destroy = () => clean.forEach(f => f());
+window.plethoraBit.init(ctx).catch(e => { window.__initError = String(e && e.stack || e); console.error(e); });
+</script></body></html>

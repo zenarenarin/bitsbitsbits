@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "runtime": "plethora-bit@2",
+  "entry": "main.js",
+  "title": "Santa's Last Delivery",
+  "description": "Presents are tumbling out of the Christmas trees. Slide Santa's sleigh to catch every one before it hits the snow. Three misses and the night is over. Endless pixel-art arcade.",
+  "tags": ["arcade", "pixel-art", "christmas", "endless", "retro"],
+  "permissions": ["audio", "haptics", "storage"],
+  "dependencies": [],
+  "display": "fullscreen",
+  "onboarding": { "kind": "immersive", "version": 1 },
+  "tuning": {
+    "schemaVersion": 1,
+    "groups": { "pace": { "label": "Pace" }, "presents": { "label": "Presents" }, "sound": { "label": "Sound" } },
+    "knobs": {
+      "first_fall_seconds": { "label": "Fall time in wave 1 (seconds)", "type": "number", "default": 2.9, "min": 1.5, "max": 5, "step": 0.1, "group": "pace", "intent": "difficulty", "apply": "restart" },
+      "first_gap_seconds": { "label": "Time between presents in wave 1 (seconds)", "type": "number", "default": 1.25, "min": 0.6, "max": 2.5, "step": 0.05, "group": "pace", "intent": "difficulty", "apply": "restart" },
+      "difficulty_ramp": { "label": "How fast it gets harder", "type": "number", "default": 1, "min": 0.3, "max": 3, "step": 0.1, "group": "pace", "intent": "difficulty", "apply": "restart" },
+      "blue_share": { "label": "Blue presents", "type": "number", "default": 0.2, "min": 0, "max": 0.5, "step": 0.01, "group": "presents", "intent": "gameplay", "apply": "restart" },
+      "gold_share": { "label": "Gold presents", "type": "number", "default": 0.06, "min": 0, "max": 0.3, "step": 0.01, "group": "presents", "intent": "gameplay", "apply": "restart" },
+      "music_volume": { "label": "Music volume", "type": "number", "default": 0.2, "min": 0, "max": 0.5, "step": 0.01, "group": "sound", "intent": "audio", "apply": "live" }
+    }
+  },
+  "memory": {
+    "records": {
+      "score": {
+        "label": "High Score",
+        "valueType": "number",
+        "order": "desc",
+        "format": "integer",
+        "periods": ["daily", "weekly", "all_time"],
+        "scopes": ["following", "global"],
+        "dedupe": "best_per_user"
+      }
+    }
+  }
+}
