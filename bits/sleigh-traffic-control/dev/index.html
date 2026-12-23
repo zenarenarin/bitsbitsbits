@@ -15,6 +15,8 @@ const ctx = {
   safeArea: legacy ? { top: 0, right: 0, bottom: 120, left: 0 } : { top: 62, right: 0, bottom: 34, left: 0 }, contentSafeArea: insets || undefined,
   capabilities: { audio: true, backgroundMusic: true, haptics: true, storage: true },
   createCanvas2D(o) { const c = surface(document.createElement('canvas'), o), d = Math.min(o.maxDpr || 1, devicePixelRatio), fit = () => { c.width = Math.round(host.clientWidth * d); c.height = Math.round(host.clientHeight * d); c.getContext('2d', { alpha: o.alpha }).setTransform(d, 0, 0, d, 0, 0); }; fit(); addEventListener('resize', fit); return c; },
+  createCanvas(o) { const c = surface(document.createElement('canvas'), o); addEventListener('resize', () => { if (!q.has('keep')) c.width = c.width; }); return c; },
+  visual: { sprite: { custom(o) { const kept = {}; return { width: o.width, height: o.height, canvas(f = 0) { if (kept[f]) return kept[f]; const top = Math.min(512, o.maxSize || 256); if (o.width > top || o.height > top) throw new Error('sprite too large'); const c = document.createElement('canvas'); c.width = o.width; c.height = o.height; o.draw(c.getContext('2d'), f, {}, {}); return (kept[f] = c); } }; } } },
   createRoot(o) { return surface(document.createElement('div'), o); },
   listen(t, e, f, o) { t.addEventListener(e, f, o); return () => t.removeEventListener(e, f, o); }, onResize(f) { addEventListener('resize', () => f({})); }, onDestroy() {}, markVisualReady(r) { note('visual', r); },
   async loadFont(fam, name, v, o) { const f = new FontFace(fam, `url(vendor/${name}_${v}_400${o.style === 'italic' ? '-italic' : ''}.ttf)`, o); await f.load(); document.fonts.add(f); return f; },

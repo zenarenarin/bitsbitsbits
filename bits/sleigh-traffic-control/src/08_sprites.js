@@ -69,14 +69,14 @@ const COATS = {
 };
 function* buildSprites() {
   const R = SPR.res, D = { w: 34, h: 38, x: 14, y: 22 };
-  for (const k of ['near', 'far']) { const s = sheet(D.w * R * SPR.frames, D.h * R), g = s.getContext('2d'); for (let f = 0; f < SPR.frames; f++) { g.setTransform(R, 0, 0, R, (f * D.w + D.x) * R, D.y * R); drawDeer(g, TAU * f / SPR.frames, COATS[k]); } SPR.deer[k] = s; yield; }
+  for (const k of ['near', 'far']) { SPR.deer[k] = sprite(D.w * R, D.h * R, SPR.frames, (g, f) => { g.save(); g.scale(R, R); g.translate(D.x, D.y); drawDeer(g, TAU * f / SPR.frames, COATS[k]); g.restore(); }); yield; }
   SPR.D = D; const S = SPR.S = { w: 46, h: 40, x: 23, y: 26 };
-  for (const t in TYPES) for (const m of MARKS) { const s = sheet(S.w * R, S.h * R), g = s.getContext('2d'); g.setTransform(R, 0, 0, R, S.x * R, S.y * R); drawSleigh(g, t, m); SPR.sleigh[t + m.id] = s; if (m.id === 'bell') yield; }
+  for (const t in TYPES) for (const m of MARKS) { SPR.sleigh[t + m.id] = sprite(S.w * R, S.h * R, 1, g => { g.save(); g.scale(R, R); g.translate(S.x, S.y); drawSleigh(g, t, m); g.restore(); })[0]; if (m.id === 'bell') yield; }
 }
 
 // One team in the sky. head and tail are {x, y, a}; flip eases between facing right (1) and left (-1).
 function drawTeam(g, o) {
-  const T = o.type, D = SPR.D, S = SPR.S, R = SPR.res, big = T.id === 'heavy' ? 1.12 : T.id === 'nimble' ? 0.86 : 1, f = o.flip, bob = Math.sin(o.time * 2.4 + o.seed) * (o.moving ? 0.7 : 1.2);
+  const T = o.type, D = SPR.D, S = SPR.S, big = T.id === 'heavy' ? 1.12 : T.id === 'nimble' ? 0.86 : 1, f = o.flip, bob = Math.sin(o.time * 2.4 + o.seed) * (o.moving ? 0.7 : 1.2);
   g.save(); g.globalAlpha = o.alpha == null ? 1 : o.alpha;
   // Teams lean into a climb or a dive a little less steeply than the line itself, so they stay upright and easy to read.
   const lean = a => a - 0.26 * Math.sin(2 * a), place = (n, dy, roll) => { g.save(); g.translate(n.x, n.y + dy); g.rotate(lean(n.a) + (roll || 0)); g.scale(1, f); };
@@ -86,7 +86,7 @@ function drawTeam(g, o) {
   const hx = o.head.x - Math.cos(o.head.a) * 0.5, hy = o.head.y - Math.sin(o.head.a) * 0.5 + bob * 0.4, k = Math.cos(lean(o.tail.a)), q = Math.sin(lean(o.tail.a));
   g.strokeStyle = '#b8423a'; g.lineWidth = 0.8; for (const [u, v] of [[8, -4]]) { const x = o.tail.x + k * u - q * v * f, y = o.tail.y + q * u + k * v * f + bob; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo((x + hx) / 2, (y + hy) / 2 + 1.6, hx, hy); g.stroke(); }
   const fr = off => ((Math.floor(o.gait * SPR.frames + off) % SPR.frames) + SPR.frames) % SPR.frames;
-  const deer = (sh, off, dx, dy, sc) => { place(o.head, bob * 0.6); g.scale(sc, sc); g.drawImage(SPR.deer[sh], fr(off) * D.w * R, 0, D.w * R, D.h * R, dx - D.x, dy - D.y, D.w, D.h); g.restore(); };
+  const deer = (sh, off, dx, dy, sc) => { place(o.head, bob * 0.6); g.scale(sc, sc); g.drawImage(SPR.deer[sh][fr(off)], dx - D.x, dy - D.y, D.w, D.h); g.restore(); };
   if (T.id !== 'nimble') deer('far', 4, 4.4, -3, 0.98 * big); deer('near', 0, 1.4, 0, 1.08 * big);
   if (T.id === 'heavy') { deer('near', 6, -7.4, 3.2, 1 * big); }
   place(o.tail, bob, (o.tilt || 0) * 0.4); const w = 1.24; g.translate(-3, -0.6); g.scale(w, w); g.drawImage(SPR.sleigh[T.id + o.mark.id], -S.x, -S.y, S.w, S.h); g.restore();

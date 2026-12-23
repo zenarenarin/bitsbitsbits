@@ -16,7 +16,7 @@ const CSS = `
 .stc .hint{position:absolute;text-align:center;font:italic 400 20px/25px ${SERIF};letter-spacing:0;text-transform:none;text-shadow:0 1px 6px rgba(24,32,70,.7);opacity:0;transition:opacity .5s;text-wrap:balance}.stc .hint.on{opacity:1}
 .stc .panel{position:absolute;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;transition:opacity .25s}.stc .panel.off{opacity:0;visibility:hidden}
 .stc .sel{display:flex;align-items:center;height:44px;gap:6px}
-.stc .who{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;white-space:nowrap}.stc .who canvas{width:20px;height:20px;flex:none}.stc .who b{display:block;font-weight:400;font-size:17px;line-height:18px}.stc .who span{display:block;font-size:13px;line-height:15px;letter-spacing:.04em;color:var(--mist)}.stc .who span.bad{color:var(--red)}.stc .who span.late{color:var(--amber)}
+.stc .who{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;white-space:nowrap}.stc .sign{width:20px;height:20px;flex:none}.stc .who b{display:block;font-weight:400;font-size:17px;line-height:18px}.stc .who span{display:block;font-size:13px;line-height:15px;letter-spacing:.04em;color:var(--mist)}.stc .who span.bad{color:var(--red)}.stc .who span.late{color:var(--amber)}
 .stc .delays{display:flex;position:relative}.stc .delays::before{content:'';position:absolute;inset:5px 0;border-radius:8px;background:var(--deep)}
 .stc .delays button{position:relative;width:35px;height:44px;font-size:15px;letter-spacing:.03em;color:var(--mist)}.stc .delays button::before{content:'';position:absolute;inset:7px 2px;border-radius:6px;transition:background .12s}.stc .delays button span{position:relative}
 .stc .delays button[aria-pressed=true]{color:var(--ink)}.stc .delays button[aria-pressed=true]::before{background:var(--ivory)}
@@ -40,7 +40,7 @@ const CSS = `
 .stc .board{margin:14px 0 20px;min-height:60px;font-size:15px;line-height:20px;letter-spacing:.05em;color:var(--mist)}.stc .board div{display:flex;justify-content:space-between}.stc .board .me{color:var(--gold)}
 .stc .sheet .plate{flex:none;width:100%}
 .stc.small .sheet .big{font-size:52px;line-height:56px}.stc.small dl{margin-top:10px}.stc.small dt,.stc.small dd{padding:4px 0}.stc.small .board{margin:8px 0 12px}
-@media (max-width:380px){.stc .delays button{width:32px}.stc .who{gap:6px}.stc .who canvas{width:17px;height:17px}.stc .who b{font-size:15px}.stc .who span{font-size:12px;letter-spacing:.02em}.stc .say{font-size:15px}}
+@media (max-width:380px){.stc .delays button{width:32px}.stc .who{gap:6px}.stc .sign{width:17px}.stc .who b{font-size:15px}.stc .who span{font-size:12px;letter-spacing:.02em}.stc .say{font-size:15px}}
 `;
 const ICON = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>', stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg>',
@@ -56,18 +56,17 @@ function makeUI(ctx, on) {
 <div class="clock" hidden><div class="num"></div><small></small></div><div class="round"></div><div class="mult num"></div><div class="tries"></div></div>
 <button class="icon mute" aria-label="Sound"></button>
 <div class="hint" aria-live="polite"></div>
-<div class="panel plan"><div class="sel"><div class="who"><canvas width="66" height="66"></canvas><div><b></b><span></span></div></div><div class="delays" role="group" aria-label="Departure delay"></div><button class="icon clear" aria-label="Clear this route">${ICON.clear}</button></div>
+<div class="panel plan"><div class="sel"><div class="who"><i class="sign"></i><div><b></b><span></span></div></div><div class="delays" role="group" aria-label="Departure delay"></div><button class="icon clear" aria-label="Clear this route">${ICON.clear}</button></div>
 <div class="act"><button class="tool preview" aria-label="Preview flight">${ICON.play}</button><button class="plate main go"><div><b></b><span></span></div></button><button class="tool undo" aria-label="Undo">${ICON.undo}</button></div></div>
 <div class="panel fly off"><div class="act"><button class="plate star">${ICON.star}<div><b>North Star Hold</b><span></span></div></button></div></div>
 <div class="say" aria-live="polite"><b></b><span></span><span></span></div>
 <div class="end" hidden><div class="sheet"><h2>The last sleigh is in</h2><div class="big num"></div><div class="was"></div><dl></dl><div class="board"></div><button class="plate main again"><b>Play again</b></button></div></div>`;
-  const $ = q => root.querySelector(q), E = { top: $('.top'), score: $('.score'), best: $('.best .num'), round: $('.round'), mult: $('.mult'), tries: $('.tries'), mute: $('.mute'), clock: $('.clock'), clockN: $('.clock .num'), clockL: $('.clock small'), hint: $('.hint'), say: $('.say'), plan: $('.plan'), fly: $('.fly'), whoC: $('.who canvas'), who: $('.who b'), info: $('.who span'), delays: $('.delays'), clear: $('.clear'), preview: $('.preview'), go: $('.go'), goB: $('.go b'), goS: $('.go span'), undo: $('.undo'), star: $('.star'), starS: $('.star span'), end: $('.end'), endH: $('.sheet h2'), big: $('.big'), was: $('.was'), dl: $('dl'), board: $('.board'), again: $('.again') };
+  const $ = q => root.querySelector(q), E = { top: $('.top'), score: $('.score'), best: $('.best .num'), round: $('.round'), mult: $('.mult'), tries: $('.tries'), mute: $('.mute'), clock: $('.clock'), clockN: $('.clock .num'), clockL: $('.clock small'), hint: $('.hint'), say: $('.say'), plan: $('.plan'), fly: $('.fly'), who: $('.who b'), info: $('.who span'), delays: $('.delays'), clear: $('.clear'), preview: $('.preview'), go: $('.go'), goB: $('.go b'), goS: $('.go span'), undo: $('.undo'), star: $('.star'), starS: $('.star span'), end: $('.end'), endH: $('.sheet h2'), big: $('.big'), was: $('.was'), dl: $('dl'), board: $('.board'), again: $('.again') };
   for (let d = 0; d <= MAX_DELAY; d++) { const b = document.createElement('button'), t = b.appendChild(document.createElement('span')); t.textContent = d ? '+' + d : 'Now'; b.setAttribute('aria-label', d ? `Depart ${d} seconds later` : 'Depart immediately'); E.delays.appendChild(b); ctx.listen(b, 'click', () => on.delay(d)); }
   for (const [k, f] of [['mute', 'mute'], ['clear', 'clear'], ['preview', 'preview'], ['go', 'dispatch'], ['undo', 'undo'], ['star', 'arm'], ['again', 'again']]) ctx.listen(E[k], 'click', () => on[f]());
   const set = (el, t) => { if (el.textContent !== t) el.textContent = t; };
   // Figures sit in cells of one width, so a running score or clock never shifts.
   const num = (el, t) => { t = String(t); if (el._t === t) return; el._t = t; el.innerHTML = t.replace('×', '<em>x</em>').replace(/\d/g, d => `<i>${d}</i>`); el.setAttribute('aria-label', t); };
-  let shownMark = null;
   return {
     E, root, set, num,
     layout(L) {
@@ -80,7 +79,6 @@ function makeUI(ctx, on) {
     say(b, one, two, bad) { E.say.classList.toggle('on', !!b); if (!b) return; E.say.classList.toggle('bad', !!bad); const c = E.say.children; c[0].textContent = b; c[1].textContent = one; c[2].textContent = two || ''; },
     sound(m) { E.mute.innerHTML = m ? ICON.mute : ICON.sound; E.mute.setAttribute('aria-label', m ? 'Sound off' : 'Sound on'); },
     tries(n) { if (E.tries._n === n) return; E.tries._n = n; E.tries.innerHTML = 'Tries' + [0, 1, 2].map(i => `<i class="candle ${i < n ? '' : 'out'}"></i>`).join(''); E.tries.setAttribute('aria-label', n + ' tries left'); },
-    mark(m) { if (shownMark === m) return; shownMark = m; const g = E.whoC.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 66, 66); drawMark(g, m, 33, 33, 27); },
     end(show) { if (show) { E.end.hidden = false; void E.end.offsetWidth; E.end.classList.add('on'); } else { E.end.classList.remove('on'); E.end.hidden = true; } }
   };
 }

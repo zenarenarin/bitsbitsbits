@@ -753,13 +753,15 @@ const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const mixc = (a, b, t) => [Math.round(lerp(a[0], b[0], t)), Math.round(lerp(a[1], b[1], t)), Math.round(lerp(a[2], b[2], t))];
 const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-function sheet(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
-const _glow = {};
+// Small pictures drawn once and reused come from the runtime's own sprite helper; STUDIO.sprite is set when the game starts.
+const STUDIO = { sprite: null };
+function sprite(w, h, frames, draw) { const s = STUDIO.sprite({ width: w, height: h, frames, maxSize: 512, anchor: 'topLeft', draw }), out = []; for (let f = 0; f < frames; f++) out.push(s.canvas(f)); return out; }
+let _glow = {};
 function glowSprite(color) {
   if (_glow[color]) return _glow[color];
-  const c = sheet(96, 96), g = c.getContext('2d'), r = g.createRadialGradient(48, 48, 0, 48, 48, 48), k = hex(color);
+  const k = hex(color); return (_glow[color] = sprite(96, 96, 1, g => { const r = g.createRadialGradient(48, 48, 0, 48, 48, 48);
   r.addColorStop(0, rgba(k, 0.8)); r.addColorStop(0.15, rgba(k, 0.42)); r.addColorStop(0.4, rgba(k, 0.14)); r.addColorStop(0.7, rgba(k, 0.035)); r.addColorStop(1, rgba(k, 0));
-  g.fillStyle = r; g.fillRect(0, 0, 96, 96); return (_glow[color] = c);
+  g.fillStyle = r; g.fillRect(0, 0, 96, 96); })[0]);
 }
 function glow(g, x, y, r, a, color) { g.globalAlpha = a; g.drawImage(glowSprite(color || '#ffb45a'), x - r, y - r, r * 2, r * 2); g.globalAlpha = 1; }
 function poly(g, p, fill) { g.beginPath(); g.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) g.lineTo(p[i][0], p[i][1]); g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } }
@@ -778,7 +780,7 @@ function mood(z) { const t = clamp((z - 16) / 30, 0, 1); return { t, n: lerp(0.5
 const snowTone = n => ({ hi: mixc([240, 233, 228], [112, 134, 184], n), mid: mixc([192, 205, 228], [82, 103, 157], n), lo: mixc([139, 158, 198], [56, 73, 124], n) });
 
 function* paintSky(g, v, seed, out) {
-  const w = 120, hh = clamp(Math.round(w * (v.y1 - v.y0) / (v.x1 - v.x0)), 60, 360), c = sheet(w, hh), q = c.getContext('2d'), im = q.createImageData(w, hh), d = im.data;
+  const w = 120, hh = clamp(Math.round(w * (v.y1 - v.y0) / (v.x1 - v.x0)), 60, 360), c = sized(out.scratch, w, hh), q = c.getContext('2d'), im = q.createImageData(w, hh), d = im.data;
   const stops = [[0, [17, 25, 53]], [0.3, [24, 38, 76]], [0.55, [39, 62, 106]], [0.76, [74, 98, 140]], [0.9, [140, 132, 154]], [1, [206, 160, 138]]], sx = (seed % 97) * 3.1;
   for (let j = 0; j < hh; j++) {
     const y = lerp(v.y0, v.y1, j / hh), t = clamp((y + 100) / 600, 0, 1);
@@ -1004,8 +1006,11 @@ function paintBank(g, v, r) {
   g.restore();
 }
 
+// Setting a canvas's size also wipes it.
+function sized(c, w, h) { c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+// out.canvas takes the picture; out.scratch is a small working surface for the clouds.
 function* paintScene(town, v, scale, out) {
-  const c = sheet((v.x1 - v.x0) * scale, (v.y1 - v.y0) * scale), g = c.getContext('2d', { alpha: false }), seed = town.spec.seed, r = makeRng(seed + 1), L = [];
+  const c = sized(out.canvas, (v.x1 - v.x0) * scale, (v.y1 - v.y0) * scale), g = c.getContext('2d'), seed = town.spec.seed, r = makeRng(seed + 1), L = [];
   g.setTransform(scale, 0, 0, scale, -v.x0 * scale, -v.y0 * scale); g.lineJoin = 'round';
   yield* paintSky(g, v, seed, out); yield; paintDistance(g, v, r); yield;
   const items = town.solids.map(s => ({ z: s.z, paint: () => (s.kind === 'house' ? paintHouse(g, L, s, seed) : s.kind === 'tower' ? paintTower(g, L, s, seed) : paintBridge(g, L, s, seed)) }));
@@ -1015,7 +1020,7 @@ function* paintScene(town, v, scale, out) {
   items.sort((a, b) => b.z - a.z);
   for (const it of items) { it.paint(); yield; }
   paintBank(g, v, r); yield;
-  out.canvas = c; out.lamps = L.filter(l => l[4]); out.view = v; return out;
+  out.lamps = L.filter(l => l[4]); out.view = v; return out;
 }
 
 // ---- 08_sprites.js ----
@@ -1090,14 +1095,14 @@ const COATS = {
 };
 function* buildSprites() {
   const R = SPR.res, D = { w: 34, h: 38, x: 14, y: 22 };
-  for (const k of ['near', 'far']) { const s = sheet(D.w * R * SPR.frames, D.h * R), g = s.getContext('2d'); for (let f = 0; f < SPR.frames; f++) { g.setTransform(R, 0, 0, R, (f * D.w + D.x) * R, D.y * R); drawDeer(g, TAU * f / SPR.frames, COATS[k]); } SPR.deer[k] = s; yield; }
+  for (const k of ['near', 'far']) { SPR.deer[k] = sprite(D.w * R, D.h * R, SPR.frames, (g, f) => { g.save(); g.scale(R, R); g.translate(D.x, D.y); drawDeer(g, TAU * f / SPR.frames, COATS[k]); g.restore(); }); yield; }
   SPR.D = D; const S = SPR.S = { w: 46, h: 40, x: 23, y: 26 };
-  for (const t in TYPES) for (const m of MARKS) { const s = sheet(S.w * R, S.h * R), g = s.getContext('2d'); g.setTransform(R, 0, 0, R, S.x * R, S.y * R); drawSleigh(g, t, m); SPR.sleigh[t + m.id] = s; if (m.id === 'bell') yield; }
+  for (const t in TYPES) for (const m of MARKS) { SPR.sleigh[t + m.id] = sprite(S.w * R, S.h * R, 1, g => { g.save(); g.scale(R, R); g.translate(S.x, S.y); drawSleigh(g, t, m); g.restore(); })[0]; if (m.id === 'bell') yield; }
 }
 
 // One team in the sky. head and tail are {x, y, a}; flip eases between facing right (1) and left (-1).
 function drawTeam(g, o) {
-  const T = o.type, D = SPR.D, S = SPR.S, R = SPR.res, big = T.id === 'heavy' ? 1.12 : T.id === 'nimble' ? 0.86 : 1, f = o.flip, bob = Math.sin(o.time * 2.4 + o.seed) * (o.moving ? 0.7 : 1.2);
+  const T = o.type, D = SPR.D, S = SPR.S, big = T.id === 'heavy' ? 1.12 : T.id === 'nimble' ? 0.86 : 1, f = o.flip, bob = Math.sin(o.time * 2.4 + o.seed) * (o.moving ? 0.7 : 1.2);
   g.save(); g.globalAlpha = o.alpha == null ? 1 : o.alpha;
   // Teams lean into a climb or a dive a little less steeply than the line itself, so they stay upright and easy to read.
   const lean = a => a - 0.26 * Math.sin(2 * a), place = (n, dy, roll) => { g.save(); g.translate(n.x, n.y + dy); g.rotate(lean(n.a) + (roll || 0)); g.scale(1, f); };
@@ -1107,7 +1112,7 @@ function drawTeam(g, o) {
   const hx = o.head.x - Math.cos(o.head.a) * 0.5, hy = o.head.y - Math.sin(o.head.a) * 0.5 + bob * 0.4, k = Math.cos(lean(o.tail.a)), q = Math.sin(lean(o.tail.a));
   g.strokeStyle = '#b8423a'; g.lineWidth = 0.8; for (const [u, v] of [[8, -4]]) { const x = o.tail.x + k * u - q * v * f, y = o.tail.y + q * u + k * v * f + bob; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo((x + hx) / 2, (y + hy) / 2 + 1.6, hx, hy); g.stroke(); }
   const fr = off => ((Math.floor(o.gait * SPR.frames + off) % SPR.frames) + SPR.frames) % SPR.frames;
-  const deer = (sh, off, dx, dy, sc) => { place(o.head, bob * 0.6); g.scale(sc, sc); g.drawImage(SPR.deer[sh], fr(off) * D.w * R, 0, D.w * R, D.h * R, dx - D.x, dy - D.y, D.w, D.h); g.restore(); };
+  const deer = (sh, off, dx, dy, sc) => { place(o.head, bob * 0.6); g.scale(sc, sc); g.drawImage(SPR.deer[sh][fr(off)], dx - D.x, dy - D.y, D.w, D.h); g.restore(); };
   if (T.id !== 'nimble') deer('far', 4, 4.4, -3, 0.98 * big); deer('near', 0, 1.4, 0, 1.08 * big);
   if (T.id === 'heavy') { deer('near', 6, -7.4, 3.2, 1 * big); }
   place(o.tail, bob, (o.tilt || 0) * 0.4); const w = 1.24; g.translate(-3, -0.6); g.scale(w, w); g.drawImage(SPR.sleigh[T.id + o.mark.id], -S.x, -S.y, S.w, S.h); g.restore();
@@ -1188,7 +1193,7 @@ const CSS = `
 .stc .hint{position:absolute;text-align:center;font:italic 400 20px/25px ${SERIF};letter-spacing:0;text-transform:none;text-shadow:0 1px 6px rgba(24,32,70,.7);opacity:0;transition:opacity .5s;text-wrap:balance}.stc .hint.on{opacity:1}
 .stc .panel{position:absolute;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;transition:opacity .25s}.stc .panel.off{opacity:0;visibility:hidden}
 .stc .sel{display:flex;align-items:center;height:44px;gap:6px}
-.stc .who{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;white-space:nowrap}.stc .who canvas{width:20px;height:20px;flex:none}.stc .who b{display:block;font-weight:400;font-size:17px;line-height:18px}.stc .who span{display:block;font-size:13px;line-height:15px;letter-spacing:.04em;color:var(--mist)}.stc .who span.bad{color:var(--red)}.stc .who span.late{color:var(--amber)}
+.stc .who{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;white-space:nowrap}.stc .sign{width:20px;height:20px;flex:none}.stc .who b{display:block;font-weight:400;font-size:17px;line-height:18px}.stc .who span{display:block;font-size:13px;line-height:15px;letter-spacing:.04em;color:var(--mist)}.stc .who span.bad{color:var(--red)}.stc .who span.late{color:var(--amber)}
 .stc .delays{display:flex;position:relative}.stc .delays::before{content:'';position:absolute;inset:5px 0;border-radius:8px;background:var(--deep)}
 .stc .delays button{position:relative;width:35px;height:44px;font-size:15px;letter-spacing:.03em;color:var(--mist)}.stc .delays button::before{content:'';position:absolute;inset:7px 2px;border-radius:6px;transition:background .12s}.stc .delays button span{position:relative}
 .stc .delays button[aria-pressed=true]{color:var(--ink)}.stc .delays button[aria-pressed=true]::before{background:var(--ivory)}
@@ -1212,7 +1217,7 @@ const CSS = `
 .stc .board{margin:14px 0 20px;min-height:60px;font-size:15px;line-height:20px;letter-spacing:.05em;color:var(--mist)}.stc .board div{display:flex;justify-content:space-between}.stc .board .me{color:var(--gold)}
 .stc .sheet .plate{flex:none;width:100%}
 .stc.small .sheet .big{font-size:52px;line-height:56px}.stc.small dl{margin-top:10px}.stc.small dt,.stc.small dd{padding:4px 0}.stc.small .board{margin:8px 0 12px}
-@media (max-width:380px){.stc .delays button{width:32px}.stc .who{gap:6px}.stc .who canvas{width:17px;height:17px}.stc .who b{font-size:15px}.stc .who span{font-size:12px;letter-spacing:.02em}.stc .say{font-size:15px}}
+@media (max-width:380px){.stc .delays button{width:32px}.stc .who{gap:6px}.stc .sign{width:17px}.stc .who b{font-size:15px}.stc .who span{font-size:12px;letter-spacing:.02em}.stc .say{font-size:15px}}
 `;
 const ICON = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>', stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg>',
@@ -1228,18 +1233,17 @@ function makeUI(ctx, on) {
 <div class="clock" hidden><div class="num"></div><small></small></div><div class="round"></div><div class="mult num"></div><div class="tries"></div></div>
 <button class="icon mute" aria-label="Sound"></button>
 <div class="hint" aria-live="polite"></div>
-<div class="panel plan"><div class="sel"><div class="who"><canvas width="66" height="66"></canvas><div><b></b><span></span></div></div><div class="delays" role="group" aria-label="Departure delay"></div><button class="icon clear" aria-label="Clear this route">${ICON.clear}</button></div>
+<div class="panel plan"><div class="sel"><div class="who"><i class="sign"></i><div><b></b><span></span></div></div><div class="delays" role="group" aria-label="Departure delay"></div><button class="icon clear" aria-label="Clear this route">${ICON.clear}</button></div>
 <div class="act"><button class="tool preview" aria-label="Preview flight">${ICON.play}</button><button class="plate main go"><div><b></b><span></span></div></button><button class="tool undo" aria-label="Undo">${ICON.undo}</button></div></div>
 <div class="panel fly off"><div class="act"><button class="plate star">${ICON.star}<div><b>North Star Hold</b><span></span></div></button></div></div>
 <div class="say" aria-live="polite"><b></b><span></span><span></span></div>
 <div class="end" hidden><div class="sheet"><h2>The last sleigh is in</h2><div class="big num"></div><div class="was"></div><dl></dl><div class="board"></div><button class="plate main again"><b>Play again</b></button></div></div>`;
-  const $ = q => root.querySelector(q), E = { top: $('.top'), score: $('.score'), best: $('.best .num'), round: $('.round'), mult: $('.mult'), tries: $('.tries'), mute: $('.mute'), clock: $('.clock'), clockN: $('.clock .num'), clockL: $('.clock small'), hint: $('.hint'), say: $('.say'), plan: $('.plan'), fly: $('.fly'), whoC: $('.who canvas'), who: $('.who b'), info: $('.who span'), delays: $('.delays'), clear: $('.clear'), preview: $('.preview'), go: $('.go'), goB: $('.go b'), goS: $('.go span'), undo: $('.undo'), star: $('.star'), starS: $('.star span'), end: $('.end'), endH: $('.sheet h2'), big: $('.big'), was: $('.was'), dl: $('dl'), board: $('.board'), again: $('.again') };
+  const $ = q => root.querySelector(q), E = { top: $('.top'), score: $('.score'), best: $('.best .num'), round: $('.round'), mult: $('.mult'), tries: $('.tries'), mute: $('.mute'), clock: $('.clock'), clockN: $('.clock .num'), clockL: $('.clock small'), hint: $('.hint'), say: $('.say'), plan: $('.plan'), fly: $('.fly'), who: $('.who b'), info: $('.who span'), delays: $('.delays'), clear: $('.clear'), preview: $('.preview'), go: $('.go'), goB: $('.go b'), goS: $('.go span'), undo: $('.undo'), star: $('.star'), starS: $('.star span'), end: $('.end'), endH: $('.sheet h2'), big: $('.big'), was: $('.was'), dl: $('dl'), board: $('.board'), again: $('.again') };
   for (let d = 0; d <= MAX_DELAY; d++) { const b = document.createElement('button'), t = b.appendChild(document.createElement('span')); t.textContent = d ? '+' + d : 'Now'; b.setAttribute('aria-label', d ? `Depart ${d} seconds later` : 'Depart immediately'); E.delays.appendChild(b); ctx.listen(b, 'click', () => on.delay(d)); }
   for (const [k, f] of [['mute', 'mute'], ['clear', 'clear'], ['preview', 'preview'], ['go', 'dispatch'], ['undo', 'undo'], ['star', 'arm'], ['again', 'again']]) ctx.listen(E[k], 'click', () => on[f]());
   const set = (el, t) => { if (el.textContent !== t) el.textContent = t; };
   // Figures sit in cells of one width, so a running score or clock never shifts.
   const num = (el, t) => { t = String(t); if (el._t === t) return; el._t = t; el.innerHTML = t.replace('×', '<em>x</em>').replace(/\d/g, d => `<i>${d}</i>`); el.setAttribute('aria-label', t); };
-  let shownMark = null;
   return {
     E, root, set, num,
     layout(L) {
@@ -1252,7 +1256,6 @@ function makeUI(ctx, on) {
     say(b, one, two, bad) { E.say.classList.toggle('on', !!b); if (!b) return; E.say.classList.toggle('bad', !!bad); const c = E.say.children; c[0].textContent = b; c[1].textContent = one; c[2].textContent = two || ''; },
     sound(m) { E.mute.innerHTML = m ? ICON.mute : ICON.sound; E.mute.setAttribute('aria-label', m ? 'Sound off' : 'Sound on'); },
     tries(n) { if (E.tries._n === n) return; E.tries._n = n; E.tries.innerHTML = 'Tries' + [0, 1, 2].map(i => `<i class="candle ${i < n ? '' : 'out'}"></i>`).join(''); E.tries.setAttribute('aria-label', n + ' tries left'); },
-    mark(m) { if (shownMark === m) return; shownMark = m; const g = E.whoC.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 66, 66); drawMark(g, m, 33, 33, 27); },
     end(show) { if (show) { E.end.hidden = false; void E.end.offsetWidth; E.end.classList.add('on'); } else { E.end.classList.remove('on'); E.end.hidden = true; } }
   };
 }
@@ -1270,7 +1273,7 @@ async function startGame(ctx) {
   const buzz = k => { if (ctx.capabilities.haptics) ctx.platform.haptic(k); };
 
   // ---- State. `run` lasts one night, `R` one round; both are rebuilt whole, never patched.
-  let best = Number(store.get('best')) || 0, run = null, R = null, next = null, mode = 'plan', time = 0, L = {}, scene = null, fading = null, painting = null, freshStart = true;
+  let best = Number(store.get('best')) || 0, run = null, R = null, next = null, mode = 'plan', time = 0, L = {}, scene = null, fading = null, painting = null, freshStart = true, sized = '', healing = 0;
   const newRun = () => ({ rng: makeRng((Math.random() * 4294967296) >>> 0), score: 0, streak: 0, candles: CANDLES, round: 1, delivered: 0, onTime: 0, collisions: 0, near: 0, cleared: 0, bestMult: 1 });
   const mult = () => multiplier(run.streak);
 
@@ -1283,6 +1286,16 @@ async function startGame(ctx) {
     L = { W, H: Hh, small, x, w, top, safe: a, k, ox, oy, hintY: skyTop + 6, bottom, line: { x, w, y: lineY, h: lines } };
     ui.layout(L);
   }
+  // Painted streets rest on a few hidden surfaces, passed from round to round: one shown, one fading, one being painted.
+  const surfaces = [], hidden = () => { const c = ctx.createCanvas({ layer: 'background', input: 'passthrough' }); c.style.visibility = 'hidden'; return c; }, scratch = hidden();
+  function* paintTown(round) {
+    const used = [scene, fading, R && R.scene, next && next.round && next.round.scene, painting && painting.out].map(o => o && o.canvas); let c = surfaces.find(q => !used.includes(q)); if (!c) surfaces.push(c = hidden());
+    const out = { canvas: c, scratch }; if (painting && painting.round === round) painting.out = out; return yield* paintScene(round.town, viewOf(), paintScale(), out);
+  }
+  // A resize may wipe a surface; a painted one is never clear in its corner.
+  const intact = s => !s || s.canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0;
+  function heal() { if (!R || !scene) return; if (next && next.round && !intact(next.round.scene)) { next.round.scene = null; next.painted = false; } if (!intact(scene)) repaint(); }
+  function repaint() { painting = null; fading = null; if (next && next.round) { next.round.scene = null; next.painted = false; } R.scene = scene = null; scene = R.scene = finish(paintTown(R)); }
   const toPlane = (x, y) => ({ x: (x - L.ox) / L.k, y: (y - L.oy) / L.k });
   const viewOf = () => ({ x0: -L.ox / L.k, x1: (L.W - L.ox) / L.k, y0: -L.oy / L.k, y1: (L.H - L.oy) / L.k, bank: (L.line.y - L.oy) / L.k - 19, head: [(L.x - 8 - L.ox) / L.k, (L.top - 10 - L.oy) / L.k, (L.x + L.w + 8 - L.ox) / L.k, (L.top + 72 - L.oy) / L.k] });
   const paintScale = () => { const s = L.k * dpr, px = L.W * L.H * dpr * dpr; return px > 3.2e6 ? s * Math.sqrt(3.2e6 / px) : s; };
@@ -1293,7 +1306,7 @@ async function startGame(ctx) {
     while (performance.now() < end) {
       if (painting) { const r = painting.gen.next(); if (r.done) { const p = painting; painting = null; if (p.round === R) { fading = scene ? { canvas: scene.canvas, t: 0 } : null; scene = r.value; } else p.round.scene = r.value; } continue; }
       if (next && !next.round) { const r = next.gen.next(); if (r.done) next.round = r.value; continue; }
-      if (next && next.round && !next.round.scene && !next.painted) { next.painted = true; painting = { gen: paintScene(next.round.town, viewOf(), paintScale(), {}), round: next.round }; continue; }
+      if (next && next.round && !next.round.scene && !next.painted) { next.painted = true; painting = { gen: paintTown(next.round), round: next.round }; continue; }
       break;
     }
   }
@@ -1309,7 +1322,7 @@ async function startGame(ctx) {
   // The hint goes in the highest clear band of sky, or failing that the clearest.
   function placeHint() {
     const h = ((R.hint || '').length > 36 ? 52 : 28) / L.k, roof = Math.min(330, ...R.town.towers.map(t => t.apex[1])); let y = 14, most = -1e9;
-    for (let q = 12; q + h < roof - 6 || q === 12; q += 4) { const c = Math.min(99, ...R.sleighs.filter(s => Math.abs(s.start.x - 200) < 138).map(s => Math.max(s.start.y - 38 - q - h, q - s.start.y - 24))); if (c > most) { most = c; y = q; } if (c >= 2) break; }
+    for (let q = 12; q + h < roof - 6 || q === 12; q += 4) { const c = Math.min(99, ...R.sleighs.filter(s => Math.abs(s.start.x - 200) < 110 / L.k + 28).map(s => Math.max(s.start.y - 38 - q - h, q - s.start.y - 24))); if (c > most) { most = c; y = q; } if (c >= 2) break; }
     ui.hintAt(L.oy + y * L.k);
   }
   function openRound(n) {
@@ -1317,7 +1330,7 @@ async function startGame(ctx) {
     R.plans = R.sleighs.map(s => ({ type: s.type, start: s.start, rest: s.rest, route: null, delay: 0 }));
     R.vis = R.sleighs.map((s, i) => ({ flip: s.rest ? -1 : 1, a: s.rest, gait: i * 0.31, tilt: 0, seed: i + 1, alpha: 1, head: { x: s.start.x, y: s.start.y, a: s.rest }, tail: { x: s.start.x - Math.cos(s.rest) * s.type.gap, y: s.start.y, a: s.rest }, trail: [], leave: 0, glow: 0, spin: 0 }));
     Object.assign(R, { active: 0, history: [], drag: null, check: null, cross: [], tries: 0, clockLeft: R.clock, base: run.score, flight: null, preview: null, scrub: false, dirty: true, lastTick: 0 });
-    if (!R.scene) R.scene = finish(paintScene(R.town, viewOf(), paintScale(), {}));
+    if (!R.scene) R.scene = finish(paintTown(R));
     scene = R.scene; fading = old ? { canvas: old.canvas, t: 0 } : null;
     mode = 'plan'; fx.length = 0; smoke.length = 0; placeHint(); ui.hint(R.hint || ''); ui.say(null); audio.mood('plan'); audio.wind(0); recheck(); hud();
   }
@@ -1348,7 +1361,7 @@ async function startGame(ctx) {
 
   function panel() {
     if (!R || !ui) return; const E = ui.E, p = R.plans[R.active], s = R.sleighs[R.active], arr = R.check && R.check.arrivals[R.active];
-    ui.mark(s.mark); ui.set(E.who, s.type.id === 'standard' ? s.mark.name : `${s.mark.name} · ${s.type.name}`);
+    ui.set(E.who, s.type.id === 'standard' ? s.mark.name : `${s.mark.name} · ${s.type.name}`);
     let info = `DUE ${s.due.toFixed(1)} s`, cls = '';
     if (p.route && p.route.problem) { info = { tight: 'TURN TOO TIGHT', building: 'TOO NEAR A ROOF', unfinished: 'LINE UNFINISHED' }[p.route.problem]; cls = 'bad'; }
     else if (arr != null) { const late = arr > s.due; info = `LANDS ${arr.toFixed(1)} · DUE ${s.due.toFixed(1)}`; if (late) cls = 'late'; }
@@ -1488,6 +1501,7 @@ async function startGame(ctx) {
   // ---- Step
   function update(ms) {
     const dt = Math.min(0.08, ms / 1000); time += dt; pump(mode === 'flight' ? 3 : 5); if (!R) return;
+    if (healing && --healing % 5 === 0) heal();
     if (R.drag && R.drag.dirty) { drawRoute(); panel(); }
     if (fading) { fading.t += dt / 0.7; if (fading.t >= 1) fading = null; }
     if (mode === 'plan') {
@@ -1567,6 +1581,7 @@ async function startGame(ctx) {
   }
   // The flight schedule: one row to a sleigh, one scale of seconds. It lies straight on the snow.
   function drawTimeline() {
+    if (mode === 'plan') drawMark(g, R.sleighs[R.active].mark, L.x + 10, L.H - L.bottom - 76, 9);
     const l = L.line, n = R.sleighs.length, axis = 13, rh = Math.min(13, (l.h - axis) / n), y0 = l.y + (l.h - axis - rh * n) + rh / 2, foot = l.y + l.h - axis + 1, base = span(), X = lineX; R.span = R.span ? R.span + (base - R.span) * 0.2 : base;
     const t = R.flight && mode !== 'plan' ? R.flight.t : R.preview ? R.preview.t : null, now = t == null ? null : X(Math.min(t, R.span)), step = R.span > 13 ? 5 : 2;
     g.save(); g.lineCap = 'butt'; g.font = `13px ${FACE}`; g.textBaseline = 'middle'; g.textAlign = 'center'; g.lineWidth = 1;
@@ -1621,9 +1636,12 @@ async function startGame(ctx) {
   // ---- Go
   const ui = makeUI(ctx, { delay: setDelay, clear: clearRoute, undo, dispatch: () => dispatch(false), arm, preview() { if (mode !== 'plan') return; gesture(); R.preview = R.preview ? null : { t: 0 }; panel(); }, mute() { audio.unlock(); const m = !audio.muted; audio.mute(m); store.set('muted', m); ui.sound(m); }, again() { if (mode !== 'end') return; audio.unlock(); startRun(); } });
   const muted = store.get('muted') === true; audio.mute(muted); ui.sound(muted);
-  layout(); finish(buildSprites()); startRun(); render(); ctx.markVisualReady('first round painted'); ctx.platform.ready();
-  let sized = [ctx.width, ctx.height].join();
-  ctx.onResize(() => { const s = [ctx.width, ctx.height].join(); layout(); if (s === sized && scene) { const v = viewOf(); if (Math.abs(v.y0 - scene.view.y0) < 0.5) { render(); return; } } sized = s; if (R) { placeHint(); R.scene = null; scene = R.scene = finish(paintScene(R.town, viewOf(), paintScale(), {})); if (next && next.round) { next.round.scene = null; next.painted = false; } if (painting) painting = null; fading = null; } render(); });
+  STUDIO.sprite = ctx.visual.sprite.custom; _glow = {}; layout(); finish(buildSprites()); startRun(); render(); ctx.markVisualReady('first round painted'); ctx.platform.ready();
+  sized = [ctx.width, ctx.height].join();
+  ctx.onResize(() => {
+    const s = [ctx.width, ctx.height].join(); layout(); healing = 10; if (!R) return; const v = viewOf(), same = s === sized && scene && Math.abs(v.y0 - scene.view.y0) < 0.5; sized = s;
+    if (!same) { placeHint(); repaint(); } render();
+  });
   ctx.listen(window, 'keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey || !R) return; const k = e.key;
     if (mode === 'plan') { if (k >= '1' && k <= '5' && R.sleighs[k - 1]) select(k - 1); else if (k === '[' || k === '-') setDelay(Math.max(0, R.plans[R.active].delay - 1)); else if (k === ']' || k === '=') setDelay(Math.min(MAX_DELAY, R.plans[R.active].delay + 1)); else if (k === 'z' || k === 'Z') undo(); else if (k === 'Enter' && e.target.tagName !== 'BUTTON') dispatch(false); }

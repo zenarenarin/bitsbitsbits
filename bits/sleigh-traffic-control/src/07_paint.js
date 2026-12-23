@@ -7,13 +7,15 @@ const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const mixc = (a, b, t) => [Math.round(lerp(a[0], b[0], t)), Math.round(lerp(a[1], b[1], t)), Math.round(lerp(a[2], b[2], t))];
 const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-function sheet(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
-const _glow = {};
+// Small pictures drawn once and reused come from the runtime's own sprite helper; STUDIO.sprite is set when the game starts.
+const STUDIO = { sprite: null };
+function sprite(w, h, frames, draw) { const s = STUDIO.sprite({ width: w, height: h, frames, maxSize: 512, anchor: 'topLeft', draw }), out = []; for (let f = 0; f < frames; f++) out.push(s.canvas(f)); return out; }
+let _glow = {};
 function glowSprite(color) {
   if (_glow[color]) return _glow[color];
-  const c = sheet(96, 96), g = c.getContext('2d'), r = g.createRadialGradient(48, 48, 0, 48, 48, 48), k = hex(color);
+  const k = hex(color); return (_glow[color] = sprite(96, 96, 1, g => { const r = g.createRadialGradient(48, 48, 0, 48, 48, 48);
   r.addColorStop(0, rgba(k, 0.8)); r.addColorStop(0.15, rgba(k, 0.42)); r.addColorStop(0.4, rgba(k, 0.14)); r.addColorStop(0.7, rgba(k, 0.035)); r.addColorStop(1, rgba(k, 0));
-  g.fillStyle = r; g.fillRect(0, 0, 96, 96); return (_glow[color] = c);
+  g.fillStyle = r; g.fillRect(0, 0, 96, 96); })[0]);
 }
 function glow(g, x, y, r, a, color) { g.globalAlpha = a; g.drawImage(glowSprite(color || '#ffb45a'), x - r, y - r, r * 2, r * 2); g.globalAlpha = 1; }
 function poly(g, p, fill) { g.beginPath(); g.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) g.lineTo(p[i][0], p[i][1]); g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } }
@@ -32,7 +34,7 @@ function mood(z) { const t = clamp((z - 16) / 30, 0, 1); return { t, n: lerp(0.5
 const snowTone = n => ({ hi: mixc([240, 233, 228], [112, 134, 184], n), mid: mixc([192, 205, 228], [82, 103, 157], n), lo: mixc([139, 158, 198], [56, 73, 124], n) });
 
 function* paintSky(g, v, seed, out) {
-  const w = 120, hh = clamp(Math.round(w * (v.y1 - v.y0) / (v.x1 - v.x0)), 60, 360), c = sheet(w, hh), q = c.getContext('2d'), im = q.createImageData(w, hh), d = im.data;
+  const w = 120, hh = clamp(Math.round(w * (v.y1 - v.y0) / (v.x1 - v.x0)), 60, 360), c = sized(out.scratch, w, hh), q = c.getContext('2d'), im = q.createImageData(w, hh), d = im.data;
   const stops = [[0, [17, 25, 53]], [0.3, [24, 38, 76]], [0.55, [39, 62, 106]], [0.76, [74, 98, 140]], [0.9, [140, 132, 154]], [1, [206, 160, 138]]], sx = (seed % 97) * 3.1;
   for (let j = 0; j < hh; j++) {
     const y = lerp(v.y0, v.y1, j / hh), t = clamp((y + 100) / 600, 0, 1);
@@ -258,8 +260,11 @@ function paintBank(g, v, r) {
   g.restore();
 }
 
+// Setting a canvas's size also wipes it.
+function sized(c, w, h) { c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+// out.canvas takes the picture; out.scratch is a small working surface for the clouds.
 function* paintScene(town, v, scale, out) {
-  const c = sheet((v.x1 - v.x0) * scale, (v.y1 - v.y0) * scale), g = c.getContext('2d', { alpha: false }), seed = town.spec.seed, r = makeRng(seed + 1), L = [];
+  const c = sized(out.canvas, (v.x1 - v.x0) * scale, (v.y1 - v.y0) * scale), g = c.getContext('2d'), seed = town.spec.seed, r = makeRng(seed + 1), L = [];
   g.setTransform(scale, 0, 0, scale, -v.x0 * scale, -v.y0 * scale); g.lineJoin = 'round';
   yield* paintSky(g, v, seed, out); yield; paintDistance(g, v, r); yield;
   const items = town.solids.map(s => ({ z: s.z, paint: () => (s.kind === 'house' ? paintHouse(g, L, s, seed) : s.kind === 'tower' ? paintTower(g, L, s, seed) : paintBridge(g, L, s, seed)) }));
@@ -269,5 +274,5 @@ function* paintScene(town, v, scale, out) {
   items.sort((a, b) => b.z - a.z);
   for (const it of items) { it.paint(); yield; }
   paintBank(g, v, r); yield;
-  out.canvas = c; out.lamps = L.filter(l => l[4]); out.view = v; return out;
+  out.lamps = L.filter(l => l[4]); out.view = v; return out;
 }
