@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "runtime": "plethora-bit@2",
+  "entry": "main.js",
+  "title": "Christmas UFO",
+  "description": "A vintage Christmas print, brought to life. Hold to open the tractor beam and lift reindeer into the saucer. Let go before a snowman comes up with them: three mistakes and you fall out of the sky.",
+  "tags": ["arcade", "christmas", "endless", "ufo", "one-touch"],
+  "permissions": ["haptics"],
+  "dependencies": [],
+  "display": "fullscreen",
+  "onboarding": { "kind": "immersive", "version": 1 },
+  "memory": {
+    "records": {
+      "score": {
+        "label": "High Score",
+        "valueType": "number",
+        "order": "desc",
+        "format": "integer",
+        "periods": ["daily", "weekly", "all_time"],
+        "scopes": ["following", "global"],
+        "dedupe": "best_per_user"
+      }
+    }
+  }
+}

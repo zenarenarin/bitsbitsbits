@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Christmas UFO: dev harness</title>
+<style>html,body{margin:0;height:100%;background:#222;overflow:hidden}#bit{position:absolute;inset:0;overflow:hidden;touch-action:none}</style></head>
+<body><div id="bit"></div>
+<script>window.__UFO_DEV = true;</script>
+<script src="../main.js"></script>
+<script>
+// A small stand-in for the parts of the Plethora runtime this Bit uses.
+// ?top=62&bottom=108 content safe area   ?font=<url> display font   ?still=1 no loop, step it by hand
+const q = new URLSearchParams(location.search), host = document.getElementById('bit'), calls = window.__calls = [];
+const area = { top: +(q.get('top') || 0), bottom: +(q.get('bottom') || 0), left: 0, right: 0 };
+const log = name => (...a) => { calls.push([name, ...a]); };
+let value = 0;
+const ctx = {
+  get width() { return host.clientWidth; }, get height() { return host.clientHeight; },
+  get dpr() { return devicePixelRatio; }, safeArea: area, contentSafeArea: area, capabilities: { haptics: true },
+  createCanvas2D(o) {
+    const c = document.createElement('canvas'), d = Math.min(o.maxDpr || 1, devicePixelRatio);
+    c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none;' + (o.input === 'passthrough' ? 'pointer-events:none' : '');
+    const fit = () => { c.width = host.clientWidth * d; c.height = host.clientHeight * d; c.getContext('2d').setTransform(d, 0, 0, d, 0, 0); };
+    host.appendChild(c); if (o.coordinateSpace === 'css') { fit(); addEventListener('resize', fit); } return c;
+  },
+  listen(t, e, f, o) { t.addEventListener(e, f, o); }, onResize(cb) { addEventListener('resize', () => cb({})); },
+  async loadFont(family) { if (!q.get('font')) throw new Error('no font given'); const f = await new FontFace(family, `url(${q.get('font')})`).load(); document.fonts.add(f); return f; },
+  platform: Object.fromEntries(['ready', 'start', 'interact', 'fail', 'haptic', 'error'].map(n => [n, log(n)])),
+  game: {
+    loop(o) { if (q.get('still')) return; let last = performance.now(); const f = t => { o.update(t - last); o.render(); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f); },
+    score() { return { set(v) { value = v; }, reset() { value = 0; }, submit(c) { calls.push(['submit', c, value]); return Promise.resolve({}); } }; }
+  }
+};
+window.plethoraBit.init(ctx).then(() => { window.__ready = true; }).catch(e => { window.__initError = String(e && e.stack || e); console.error(e); });
+</script></body></html>
