@@ -385,6 +385,7 @@ const BIT = {
           if (ev.waited > 1.4) S.passage = 0;
           break;
         case 'land': {
+          if (ev.fromX != null && Math.hypot(ev.fromX - p.x, ev.fromY - p.y) < 1.2) courier.nudge(ev.fromX - p.x, ev.fromY - p.y);
           const mat = ev.surf.mat;
           const imp = ev.impact;
           audio.play('land', { mat, impact: imp, pan: sfxPan(p.x), deg: (S.passage % 5) });

@@ -166,11 +166,13 @@ function playerStep(p, W, t, dt, held, pressed) {
     }
     if (best) {
       const rvx = p.vx, rvy = p.vy;
-      p.mode = 'ground'; p.surf = best; p.s = clamp(bestS, 0, best.len);
+      // settle at the lip rather than sliding back along the deck after landing
+      p.mode = 'ground'; p.surf = best; p.s = clamp(bestS, 0, Math.max(0, best.len - PHYS.LIP));
+      const landFromX = p.x, landFromY = p.y;
       surfPoint(best, p.s, t, _o1); surfPoint(best, p.s, tp, _o2);
       p.gvx = (_o1.x - _o2.x) / dt; p.gvy = (_o1.y - _o2.y) / dt;
       p.x = _o1.x; p.y = _o1.y; p.justLanded = true; p.landT = t; p.waitT = 0; p.atLip = false;
-      p.ev.push({ type: 'land', surf: best, impact: Math.hypot(rvx - p.gvx, rvy - p.gvy), airT: p.airT, from: p.lastSurf });
+      p.ev.push({ type: 'land', surf: best, impact: Math.hypot(rvx - p.gvx, rvy - p.gvy), airT: p.airT, from: p.lastSurf, fromX: landFromX, fromY: landFromY });
       p.lastSurf = best;
       if (best.isStatic) { p.checkpoint = best; p.checkpointS = p.s; }
       if (best.isGoal) p.ev.push({ type: 'goal', surf: best });
