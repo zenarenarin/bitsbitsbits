@@ -42,3 +42,12 @@ Prediction runs the same `stepFlight` as the live flight, so the two cannot disa
 - `node dev/test.js sim|routes|authored` and `node dev/test.js generated 1 25`: rules, routes, authored rounds, solvable generation.
 - `node dev/play.js <outdir> [first crash edit late rough sizes sloppy pace]`: plays the built Bit in Chromium with real touch events and saves screenshots.
 - `dev/index.html` is a small stand-in for the Plethora runtime (`?legacy`, `?desk`, `?offline`). It needs the two fonts in `dev/vendor/` (git-ignored): `bebas-neue` 400 and `dm-serif-display` 400 and 400 italic, from `https://libs.plethora.studio/fonts/<name>/1.0.0/<file>.ttf`, saved as `<name>_1.0.0_<file>.ttf`.
+
+## How it looks
+
+A Christmas town at night, painted in flat fields of colour with a dry brush. The street is lit from within: houses near the viewer are dark and frame the sky, the far end is warm, and one lit tree marks the centre. The snowbank in the foreground carries the flight schedule and the controls.
+
+- `07_paint.js` paints the town once per round. Solid buildings stay inside the outlines in `02_town.js`, which are also what sleighs hit; distant roofs, spires and firs are scenery.
+- `08_sprites.js` draws the teams, `10_ui.js` the interface, and the second half of `11_game.js` the routes, warnings, schedule and particles.
+- Two typefaces: Bebas Neue for words, DM Serif Display for figures. Figures sit in cells of one width.
+- `00` to `06` hold the rules and never draw.
