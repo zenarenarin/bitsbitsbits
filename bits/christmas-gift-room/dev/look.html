@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}canvas{width:100%;height:100%;display:block}</style><canvas id="c"></canvas><script type="module">
+import * as THREE from './vendor/three.module.js';
+const files=['01_codec','10_paint','11_gift','12_tree','13_scene'];
+const src=(await Promise.all(files.map(f=>fetch('../src/'+f+'.js').then(r=>r.text())))).join('\n');
+const L=new Function(src+'\nreturn {createScene,unpackStyle}')();
+const s=L.createScene(THREE,document.getElementById('c'),{still:false});
+s.resize(innerWidth,innerHeight,devicePixelRatio); window.S=s; window.L=L; window.ready=true;
+</script>

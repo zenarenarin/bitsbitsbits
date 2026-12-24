@@ -1,0 +1,37 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>LOCAL MOCK: Christmas Gift Room</title>
+<style>html,body{margin:0;height:100%;background:#222;overflow:hidden}#bit{position:absolute;inset:0;overflow:hidden}
+#chrome{position:absolute;inset:0;pointer-events:none;z-index:99}#logo{position:absolute;width:56px;height:56px;border-radius:50%;background:#111;left:50%;margin-left:-28px}#isle{position:absolute;top:14px;left:50%;margin-left:-62px;width:124px;height:36px;border-radius:18px;background:#000}</style></head>
+<body><div id="bit"></div><div id="chrome"><div id="isle"></div><div id="logo"></div></div><script src="../main.js"></script><script type="module">
+// Stand-in for the Plethora host, covering only what this Bit uses. Shared memory is the local mock server.
+const Q = new URLSearchParams(location.search), user = Q.get('user') ?? 'asha', host = document.getElementById('bit');
+const full = !Q.has('frame'), top = +(Q.get('top') ?? 62), bottom = +(Q.get('bottom') ?? 108);
+document.getElementById('logo').style.bottom = (bottom - 74) + 'px'; if (top < 50 || !full) document.getElementById('isle').remove();
+if (Q.has('nochrome')) document.getElementById('chrome').remove();
+const post = async (op, body) => { const r = await fetch('/mock/' + op, { method: 'POST', body: JSON.stringify(Object.assign({ user: Q.get('account') || user }, body)) }); const j = await r.json(); if (!r.ok) throw Object.assign(new Error(j.error), { code: j.error }); return j; };
+const manifest = await (await fetch('../plethora.json')).json(), clean = []; window.__calls = [];
+const surface = (el, o = {}) => { const z = { background: 0, content: 10, overlay: 20, modal: 30 }[o.layer] ?? 5; el.style.cssText = `position:absolute;inset:0;width:100%;height:100%;z-index:${z};pointer-events:${o.input === 'passthrough' ? 'none' : 'auto'}`; if (o.className) el.className = o.className; host.appendChild(el); return el; };
+const log = n => (...a) => { window.__calls.push([n, ...a]); };
+const need = (fam, ch) => { if (!manifest.memory[fam] || !manifest.memory[fam][ch]) throw new Error('undeclared channel ' + ch); };
+const ctx = {
+  get width() { return host.clientWidth; }, get height() { return host.clientHeight; }, dpr: devicePixelRatio, nativeDpr: devicePixelRatio, manifest,
+  safeArea: Object.freeze(full ? { top, right: 0, bottom: 34, left: 0 } : { top: 0, right: 0, bottom: 120, left: 0 }), contentSafeArea: full ? Object.freeze({ top, right: 0, bottom, left: 0 }) : undefined,
+  viewer: { username: user }, container: host,
+  createRoot: o => surface(document.createElement('div'), o), createCanvas: o => surface(document.createElement('canvas'), o),
+  listen(t, e, f, o) { t.addEventListener(e, f, o); clean.push(() => t.removeEventListener(e, f, o)); },
+  input: { on(t, name, f) { let d = null; ctx.listen(t, 'pointerdown', e => { d = [e.clientX, e.clientY]; }); ctx.listen(t, 'pointerup', e => { if (name === 'tap' && d && Math.hypot(e.clientX - d[0], e.clientY - d[1]) < 12) f({ x: e.clientX, y: e.clientY }); }); } },
+  onResize(cb) { ctx.listen(window, 'resize', () => cb({ width: ctx.width, height: ctx.height, dpr: ctx.dpr, nativeDpr: ctx.nativeDpr, safeArea: ctx.safeArea, contentSafeArea: ctx.contentSafeArea })); },
+  timeout(f, ms) { const t = setTimeout(f, ms); clean.push(() => clearTimeout(t)); }, interval(f, ms) { const t = setInterval(f, ms); clean.push(() => clearInterval(t)); },
+  onDestroy(f) { clean.push(f); }, markVisualReady: log('visual'),
+  async importModule(n, v) { if (Q.has('nothree') && !window.__failed) { window.__failed = 1; throw new Error('simulated download failure'); } if (!manifest.dependencies.includes(n + '@' + v)) throw new Error('undeclared'); return import('./vendor/three.module.js'); },
+  async loadFont(fam, n, v, o) { const f = new FontFace(fam, `url(/dev/vendor/${n}-${o.weight}.ttf)`, { weight: o.weight }); await f.load(); document.fonts.add(f); return f; },
+  storage: { get: k => JSON.parse(localStorage.getItem(user + k) || 'null'), set: (k, v) => localStorage.setItem(user + k, JSON.stringify(v)) },
+  memory: {
+    local: ch => { need('local', ch); return { get: () => post('local-get', { ch }), set: value => post('local-set', { ch, value }) }; },
+    world: ch => { need('worlds', ch); return { get: () => post('get', { ch }), mutate: m => post('mutate', { ch, m }) }; }
+  },
+  share: log('share'), platform: Object.fromEntries(['ready', 'start', 'interact', 'milestone', 'error', 'haptic'].map(k => [k, log(k)])),
+  game: { loop(o) { let last = performance.now(), on = true; clean.push(() => { on = false; }); const f = t => { if (!on) return; const d = Math.min(80, t - last); last = t; window.__frames = (window.__frames || 0) + 1; o.update(d); requestAnimationFrame(f); }; requestAnimationFrame(f); return {}; } }
+};
+window.__ctx = ctx; window.__destroy = () => { while (clean.length) clean.pop()(); };
+window.plethoraBit.init(ctx).catch(e => { console.error('init', e); window.__initError = String(e.stack || e); });
+</script></body></html>

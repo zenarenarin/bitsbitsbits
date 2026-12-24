@@ -1,0 +1,204 @@
+{
+  "schemaVersion": 1,
+  "runtime": "plethora-bit@2",
+  "entry": "main.js",
+  "title": "The Christmas Gift Room",
+  "description": "Wrap a little gift and write what goes inside. Send it to someone you know, or leave it under the tree for a stranger to find.",
+  "tags": [
+    "christmas",
+    "gifts",
+    "social",
+    "shared"
+  ],
+  "permissions": [
+    "audio",
+    "haptics",
+    "storage"
+  ],
+  "dependencies": [
+    "three@0.164.1"
+  ],
+  "display": "fullscreen",
+  "onboarding": {
+    "kind": "immersive",
+    "version": 1
+  },
+  "memory": {
+    "local": {
+      "me": {
+        "label": "Your gift key"
+      }
+    },
+    "worlds": {
+      "gifts": {
+        "label": "Gifts under the tree",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 120,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "post_0": {
+        "label": "Sealed post 1",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 60,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "post_1": {
+        "label": "Sealed post 2",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 60,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "post_2": {
+        "label": "Sealed post 3",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 60,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "post_3": {
+        "label": "Sealed post 4",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 60,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "post_4": {
+        "label": "Sealed post 5",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 60,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "post_5": {
+        "label": "Sealed post 6",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 60,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "people_0": {
+        "label": "Address book 1",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 10,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "people_1": {
+        "label": "Address book 2",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 10,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "people_2": {
+        "label": "Address book 3",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 10,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "people_3": {
+        "label": "Address book 4",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 10,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "people_4": {
+        "label": "Address book 5",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 10,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      },
+      "people_5": {
+        "label": "Address book 6",
+        "type": "objects",
+        "rules": [
+          {
+            "type": "rate_limit",
+            "max": 10,
+            "per": "hour",
+            "by": "user"
+          }
+        ],
+        "attribution": false
+      }
+    }
+  }
+}
