@@ -21,7 +21,7 @@ function createScene(THREE, canvas, opts) {
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.setClearColor('#7d7296', 1);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 1, 120);
-  const P = createPaint(THREE), kit = createGiftKit(THREE, P);
+  const P = createPaint(THREE), kit = createGiftKit(THREE, P, opts.raster);
   let seed = 20261225; const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   const still = !!opts.still;
 

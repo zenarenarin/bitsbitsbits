@@ -5,6 +5,7 @@ window.plethoraBit = {
 
   async init(ctx) {
     const still = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const raster = (key, width, height, draw) => { const s = ctx.visual.sprite.custom({ seed: key, width, height, maxSize: 512, maxDpr: 1, draw }); return { canvas: s.canvas(0, { key }), dispose: () => s.dispose() }; };
     const haptic = k => { try { ctx.platform.haptic(k); } catch (e) { /* optional */ } };
     const canvas = ctx.createCanvas({ layer: 'background', input: 'auto' });
     canvas.style.background = 'linear-gradient(#6b6082 0%,#857aa0 62%,#fbeed2 66%,#aaa5d2 74%)';
@@ -264,7 +265,7 @@ window.plethoraBit = {
       try {
         const THREE = await ctx.importModule('three', '0.164.1'); if (dead) return;
         await fonts; if (dead) return;
-        stage = 'renderer'; scene = createScene(THREE, canvas, { still });
+        stage = 'renderer'; scene = createScene(THREE, canvas, { still, raster });
         scene.resize(ctx.width, ctx.height, ctx.nativeDpr || ctx.dpr); scene.syncPile([]); scene.show(shots.land);
         stage = 'first frame'; scene.frame(16);
       } catch (e) {

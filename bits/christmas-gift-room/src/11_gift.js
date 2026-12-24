@@ -7,7 +7,8 @@ const BOX = {
 };
 const giftHeight = shape => BOX[shape].h + BOX[shape].lid;
 
-function createGiftKit(THREE, P) {
+// `raster(key, w, h, draw)` gives back { canvas, dispose }: the host makes every canvas.
+function createGiftKit(THREE, P, raster) {
   const cache = {};
   const geo = (key, make) => cache[key] || (cache[key] = make());
   const glowTex = (() => {
@@ -83,21 +84,22 @@ function createGiftKit(THREE, P) {
     g.setTag = text => {
       if (!text) { if (g.tag) g.tag.visible = false; return; }
       if (!g.tag) {
-        const c = document.createElement('canvas'); c.width = 384; c.height = 192;
-        const t = new THREE.CanvasTexture(c); t.anisotropy = 4;
+        const t = new THREE.Texture(); t.anisotropy = 4;
         const holder = new THREE.Group(), swing = new THREE.Group();
         const m = new THREE.Mesh(new THREE.PlaneGeometry(.68, .34), new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide }));
-        m.position.set(.33, -.1, 0); swing.rotation.z = -.16; swing.add(m); holder.add(swing); holder.userData = { c, t, text: null }; g.tag = holder; lid.parent.add(holder); placeTag();
+        m.position.set(.33, -.1, 0); swing.rotation.z = -.16; swing.add(m); holder.add(swing); holder.userData = { t, art: null, text: null }; g.tag = holder; lid.parent.add(holder); placeTag();
       }
-      g.tag.visible = true;
-      const d = g.tag.userData; if (d.text === text) return; d.text = text;
-      const q = d.c.getContext('2d'); q.clearRect(0, 0, 384, 192);
-      q.fillStyle = 'rgba(60,40,80,.28)'; tagPath(q, 7, 9); q.fill();
-      q.fillStyle = '#fbf1dc'; tagPath(q, 0, 0); q.fill();
-      q.fillStyle = '#8a7f97'; q.beginPath(); q.arc(42, 92, 9, 0, 7); q.fill();
-      q.fillStyle = '#4a2a33'; q.textBaseline = 'middle'; let size = 52;
-      do { q.font = `${size}px "DM Serif Display", Georgia, serif`; size -= 3; } while (q.measureText(text).width > 278 && size > 20);
-      q.fillText(text, 72, 94, 282); d.t.needsUpdate = true;
+      const d = g.tag.userData; g.tag.visible = !d.art || !!d.art.canvas; if (d.text === text) return; d.text = text;
+      const old = d.art; d.art = raster(text, 384, 192, q => {
+        q.fillStyle = 'rgba(60,40,80,.28)'; tagPath(q, 7, 9); q.fill();
+        q.fillStyle = '#fbf1dc'; tagPath(q, 0, 0); q.fill();
+        q.fillStyle = '#8a7f97'; q.beginPath(); q.arc(42, 92, 9, 0, 7); q.fill();
+        q.fillStyle = '#4a2a33'; q.textBaseline = 'middle'; let size = 52;
+        do { q.font = `${size}px "DM Serif Display", Georgia, serif`; size -= 3; } while (q.measureText(text).width > 278 && size > 20);
+        q.fillText(text, 72, 94, 282);
+      });
+      if (old) old.dispose();
+      d.t.image = d.art.canvas; g.tag.visible = !!d.art.canvas; d.t.needsUpdate = !!d.art.canvas;
     };
     function tagPath(q, x, y) { q.beginPath(); q.moveTo(x + 48, y + 24); q.lineTo(x + 366, y + 24); q.lineTo(x + 366, y + 160); q.lineTo(x + 48, y + 160); q.lineTo(x + 12, y + 118); q.lineTo(x + 12, y + 66); q.closePath(); }
 
@@ -123,7 +125,7 @@ function createGiftKit(THREE, P) {
     };
     g.dispose = () => {
       group.removeFromParent(); for (const m of [bodyPaper, lidPaper, ribbon]) m.dispose();
-      if (g.tag) { g.tag.userData.t.dispose(); }
+      if (g.tag) { g.tag.userData.t.dispose(); if (g.tag.userData.art) g.tag.userData.art.dispose(); }
     };
     g.set(style, true);
     return g;

@@ -29,6 +29,7 @@ const ctx = {
     local: ch => { need('local', ch); return { get: () => post('local-get', { ch }), set: value => post('local-set', { ch, value }) }; },
     world: ch => { need('worlds', ch); return { get: () => post('get', { ch }), mutate: m => post('mutate', { ch, m }) }; }
   },
+  visual: { sprite: { custom({ width, height, draw }) { let c = null; return { canvas() { if (!c) { c = document.createElement('canvas'); c.width = width; c.height = height; draw(c.getContext('2d'), 0, {}, {}); } return c; }, dispose() { c = null; } }; } } },
   share: log('share'), platform: Object.fromEntries(['ready', 'start', 'interact', 'milestone', 'error', 'haptic'].map(k => [k, log(k)])),
   game: { loop(o) { let last = performance.now(), on = true; clean.push(() => { on = false; }); const f = t => { if (!on) return; const d = Math.min(80, t - last); last = t; window.__frames = (window.__frames || 0) + 1; o.update(d); requestAnimationFrame(f); }; requestAnimationFrame(f); return {}; } }
 };
